@@ -868,3 +868,42 @@
   font-size: calc(var(--card-w, 108px) * 0.075);
 }
 
+/* Official Watercolor "RD" Card Back */
+.rcard.rcard-back-classic {
+  padding: 4px;
+  background-color: #f4eee1;
+  border: 2px solid #2b231b;
+  border-radius: 7px;
+}
+
+.rcard-back-classic-inner {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 3px;
+}
+
+.rcard-back-rd-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.rcard-back-classic-label {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(25, 21, 17, 0.84);
+  color: #f8f2e3;
+  font-family: var(--font-display);
+  font-size: calc(var(--card-w, 110px) * 0.085);
+  padding: 1px 6px;
+  border-radius: 3px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+

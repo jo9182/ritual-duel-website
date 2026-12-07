@@ -119,7 +119,7 @@ describe('Combat, Overflow, Immortal, Blocker, Swiftstrike, and Pact Vote', () =
     });
     expect(dec.state.pendingCombat?.awaitingBlockDecisionFrom).toBe('p2');
 
-    // Bob declines block -> face-down trap is destroyed and triggers Ink-Briar Snare (3 dmg + 1 revenge)!
+    // Bob declines block -> face-down trap is destroyed and triggers Explosive Letter (3 dmg + 1 revenge)!
     const afterDecline = applyGameAction(dec.state, 'p2', {
       type: 'BLOCK_DECISION',
       acceptBlock: false,

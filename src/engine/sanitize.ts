@@ -62,11 +62,16 @@ export function sanitizeStateForPlayer(state: GameState, viewerId: PlayerId): Pl
   }
 
   const headEffect = state.pendingEffects[0] ?? null;
-  // Only reveal CALL_CARD deck options to the player making the choice; other player sees a clean waiting banner
+  // Mask CALL_CARD deck options from the non-acting player, and mask SCRY_PEEK cardIds from everyone!
   const sanitizedEffect = headEffect
-    ? headEffect.playerId === viewerId || headEffect.kind !== 'CALL_CARD'
-      ? { ...headEffect, options: headEffect.options.map((o) => ({ ...o })) }
-      : { ...headEffect, options: [] }
+    ? headEffect.playerId !== viewerId && headEffect.kind === 'CALL_CARD'
+      ? { ...headEffect, options: [] }
+      : {
+          ...headEffect,
+          options: headEffect.options.map((o) =>
+            o.isHiddenTarget ? { ...o, cardId: '' } : { ...o }
+          ),
+        }
     : null;
 
   return {

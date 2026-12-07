@@ -228,6 +228,21 @@ describe('Setup, Phases, Ritual Level, Action Element, and Abyss Support Check',
       ],
     });
     state.phase = 'LAY';
+    const filler = (slot: number) => ({
+      instanceId: 'r-fill-' + slot,
+      cardId: 'nine-eyed-eel',
+      ownerId: 'p1' as const,
+      faceUp: true,
+      setOnTurn: 0,
+      enteredFieldOnTurn: 0,
+      currentFortitude: 1,
+      hasAttackedThisTurn: false,
+      counters: {},
+      revealedTo: [],
+    });
+    // Lv.3 Candle needs Ritual Level 3: fill slots 2 and 3 with Water filler
+    state.players.p1.ritualZones[2] = filler(2);
+    state.players.p1.ritualZones[3] = filler(3);
     // Ritual slot 0 has a Water Lv.1 spirit (neither Fire nor regenerating Fire)
     state.players.p1.ritualZones[0] = {
       instanceId: 'r-0',
@@ -244,7 +259,7 @@ describe('Setup, Phases, Ritual Level, Action Element, and Abyss Support Check',
     state.players.p1.hand = [
       {
         instanceId: 'act-1',
-        cardId: 'supplement-sunas-wax-candle', // Fire Action Lv.1
+        cardId: 'supplement-sunas-wax-candle', // Fire Action Lv.3
         ownerId: 'p1',
         faceUp: false,
         setOnTurn: null,

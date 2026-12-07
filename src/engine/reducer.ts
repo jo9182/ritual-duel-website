@@ -213,7 +213,39 @@ function notifyCardDestroyedOnField(state: GameState): void {
         const name = CARD_BY_ID[c.cardId]?.name ?? 'Blackout';
         addLog(state, `${name} gains a D counter (now ${c.counters.D}).`, 'effect');
         if (c.cardId === 'blackout' && c.counters.D >= 4) {
-          attemptTransform(state, pid, c, 'blackout-the-heavy-metal-anarch');
+          const targetInHandOrDeck =
+            p.hand.find((x) => x.cardId === 'blackout-the-heavy-metal-anarch') ??
+            p.deck.find((x) => x.cardId === 'blackout-the-heavy-metal-anarch');
+          if (targetInHandOrDeck) {
+            enqueueEffect(state, {
+              kind: 'TRANSFORM_CONFIRM',
+              playerId: pid,
+              sourceCardId: c.cardId,
+              sourceCardName: name,
+              sourceInstanceId: c.instanceId,
+              keywordTag: 'Transform',
+              title: 'Blackout Reached 4 D Counters — Transform!',
+              description:
+                'Transform: Tribute Blackout (does not count as destruction), transfer all D counters, and lay Blackout the Heavy Metal Anarch in the same zone without Fatigue.',
+              options: [
+                {
+                  instanceId: targetInHandOrDeck.instanceId,
+                  cardId: targetInHandOrDeck.cardId,
+                  ownerId: pid,
+                  sublabel: p.hand.some((x) => x.instanceId === targetInHandOrDeck.instanceId)
+                    ? 'From Hand'
+                    : 'From Deck (will shuffle)',
+                },
+              ],
+              allowSkip: true,
+            });
+          } else {
+            addLog(
+              state,
+              `${p.name}'s Blackout reached 4 D counters, but no Blackout the Heavy Metal Anarch remained in hand or deck.`,
+              'effect'
+            );
+          }
         }
       }
     }
@@ -368,21 +400,32 @@ function sendCardToAbyss(state: GameState, playerId: PlayerId, card: CardInstanc
 function handleFailedVampireRecall(state: GameState, playerId: PlayerId, card: CardInstance): void {
   if (card.cardId !== 'failed-vampire') return;
   const player = state.players[playerId];
-  const emptyRitual = player.ritualZones.findIndex((s) => s === null);
-  if (emptyRitual >= 0) {
-    const handIdx = player.hand.findIndex((c) => c.instanceId === card.instanceId);
-    if (handIdx >= 0) {
-      player.hand.splice(handIdx, 1);
-      card.faceUp = true;
-      card.enteredFieldOnTurn = state.turnNumber;
-      card.currentFortitude = CARD_BY_ID[card.cardId]?.fortitude ?? 1;
-      player.ritualZones[emptyRitual] = card;
-      addLog(
-        state,
-        `Failed Vampire triggers on Recall and crawls face-up into Ritual Zone ${emptyRitual + 1}!`,
-        'effect'
-      );
+  const emptySlots: EffectChoiceOption[] = [];
+  player.ritualZones.forEach((s, idx) => {
+    if (s === null) {
+      emptySlots.push({
+        instanceId: `slot-${idx}`,
+        cardId: card.cardId,
+        ownerId: playerId,
+        slotIndex: idx,
+        sublabel: `Summon to Ritual Zone ${idx + 1}`,
+      });
     }
+  });
+  if (emptySlots.length > 0) {
+    enqueueEffect(state, {
+      kind: 'RECALL_SUMMON',
+      playerId,
+      sourceCardId: card.cardId,
+      sourceCardName: 'Failed Vampire',
+      sourceInstanceId: card.instanceId,
+      keywordTag: 'Recall',
+      title: 'Failed Vampire Recalled — Summon to Field?',
+      description:
+        'Failed Vampire was Recalled! Choose an empty Ritual Zone to summon it face-up, or skip to keep it in your hand.',
+      options: emptySlots,
+      allowSkip: true,
+    });
   }
 }
 
@@ -410,20 +453,37 @@ function destroyFieldCard(
     return false;
   }
 
-  // Blackout the Heavy Metal Anarch tribute-save
-  if (wasFaceUp && card.cardId === 'blackout-the-heavy-metal-anarch') {
-    const tributeSlot = owner.ritualZones.findIndex((s) => s !== null && s.instanceId !== card.instanceId);
-    if (tributeSlot >= 0) {
-      const tributed = owner.ritualZones[tributeSlot]!;
-      owner.ritualZones[tributeSlot] = null;
-      resetCardForGrave(tributed);
-      owner.cemetery.push(tributed);
-      card.currentFortitude = 1;
-      addLog(
-        state,
-        `Blackout the Heavy Metal Anarch tributes ${CARD_BY_ID[tributed.cardId]?.name} to negate destruction (Fortitude set to 1)!`,
-        'effect'
-      );
+  // Blackout the Heavy Metal Anarch tribute-save (interactive choice!)
+  if (wasFaceUp && card.cardId === 'blackout-the-heavy-metal-anarch' && (zone === 'summon' || zone === 'ritual')) {
+    const tributeOpts: EffectChoiceOption[] = [];
+    owner.ritualZones.forEach((s, idx) => {
+      if (s && s.instanceId !== card.instanceId) {
+        tributeOpts.push({
+          instanceId: s.instanceId,
+          cardId: s.cardId,
+          ownerId,
+          slotIndex: idx,
+          sublabel: `Tribute from Ritual Zone ${idx + 1}`,
+        });
+      }
+    });
+    if (tributeOpts.length > 0) {
+      card.currentFortitude = 1; // Temporarily hold on field until player decides
+      enqueueEffect(state, {
+        kind: 'TRIBUTE_SAVE',
+        playerId: ownerId,
+        sourceCardId: card.cardId,
+        sourceCardName: def?.name ?? 'Blackout the Heavy Metal Anarch',
+        sourceInstanceId: card.instanceId,
+        keywordTag: 'Tribute',
+        title: 'Blackout Anarch — Tribute to Survive?',
+        description:
+          'Blackout the Heavy Metal Anarch would be destroyed! Choose a card in your Ritual Zone to Tribute (does not count as destruction) to negate its destruction and set its Fortitude to 1, or skip to let it be destroyed.',
+        options: tributeOpts,
+        allowSkip: true,
+        fallbackZone: zone,
+        fallbackSlotIndex: slotIndex,
+      });
       return false;
     }
   }
@@ -544,7 +604,7 @@ function resolveTrapOnDestruction(
     killer.card.counters.revenge = (killer.card.counters.revenge ?? 0) + 1;
     addLog(
       state,
-      `Ink-Briar Snare deals 3 damage and places 1 Revenge counter on ${CARD_BY_ID[killer.card.cardId]?.name}!`,
+      `Explosive Letter deals 3 damage and places 1 Revenge counter on ${CARD_BY_ID[killer.card.cardId]?.name}!`,
       'effect'
     );
     if (killer.card.currentFortitude <= 0) {
@@ -685,11 +745,11 @@ function resolveOnEnterEffects(
   }
 
   if (def.id === 'supplement-sunas-wax-candle') {
-    drawCards(state, playerId, 1, true);
+    drawCards(state, playerId, 2, true);
     if (player.summonZone) {
-      player.summonZone.counters.tempAtkMod = (player.summonZone.counters.tempAtkMod ?? 0) + 2;
+      player.summonZone.counters.tempAtkMod = (player.summonZone.counters.tempAtkMod ?? 0) + 3;
     }
-    addLog(state, `Suna's Wax Candle draws 1 card and grants +2 ATK to ${player.name}'s Summoned Spirit.`, 'effect');
+    addLog(state, `Suna's Wax Candle draws 2 cards and grants +3 ATK to ${player.name}'s Summoned Spirit.`, 'effect');
   }
 }
 
@@ -1265,6 +1325,77 @@ export function applyGameAction(
             'effect'
           );
         }
+      } else if (prompt.kind === 'TRANSFORM_CONFIRM' && prompt.sourceInstanceId) {
+        const src = findCardAnywhere(chooser, prompt.sourceInstanceId);
+        if (src) {
+          attemptTransform(state, actorId, src, opt.cardId);
+        }
+      } else if (prompt.kind === 'TRIBUTE_SAVE' && prompt.sourceInstanceId) {
+        const slotIdx = opt.slotIndex;
+        if (slotIdx !== undefined && chooser.ritualZones[slotIdx]?.instanceId === opt.instanceId) {
+          const tributed = chooser.ritualZones[slotIdx]!;
+          chooser.ritualZones[slotIdx] = null;
+          resetCardForGrave(tributed);
+          chooser.cemetery.push(tributed);
+          const anarch = findCardAnywhere(chooser, prompt.sourceInstanceId);
+          if (anarch) anarch.currentFortitude = 1;
+          addLog(
+            state,
+            `${prompt.sourceCardName} Tributes ${CARD_BY_ID[tributed.cardId]?.name} to negate destruction (Fortitude set to 1)!`,
+            'effect'
+          );
+        }
+      } else if (prompt.kind === 'RECALL_SUMMON' && prompt.sourceInstanceId && opt.slotIndex !== undefined) {
+        const handIdx = chooser.hand.findIndex((c) => c.instanceId === prompt.sourceInstanceId);
+        if (handIdx >= 0 && chooser.ritualZones[opt.slotIndex] === null) {
+          const card = chooser.hand.splice(handIdx, 1)[0];
+          card.faceUp = true;
+          card.enteredFieldOnTurn = state.turnNumber;
+          card.currentFortitude = CARD_BY_ID[card.cardId]?.fortitude ?? 1;
+          chooser.ritualZones[opt.slotIndex] = card;
+          addLog(
+            state,
+            `Failed Vampire summons itself face-up into Ritual Zone ${opt.slotIndex + 1}!`,
+            'effect'
+          );
+        }
+      } else if (prompt.kind === 'SCRY_PEEK' && opt.slotIndex !== undefined) {
+        const targetOwner = state.players[opt.ownerId];
+        const slot = targetOwner?.ritualZones[opt.slotIndex];
+        if (slot) {
+          if (!slot.revealedTo.includes(actorId)) slot.revealedTo.push(actorId);
+          addLog(
+            state,
+            `👁️ Scry: ${chooser.name} peeks at ${targetOwner.name}'s Ritual Zone ${opt.slotIndex + 1}!`,
+            'effect'
+          );
+        }
+      } else if (prompt.kind === 'FLIP_RITUAL_SPIRIT' && opt.slotIndex !== undefined) {
+        const targetCard = chooser.ritualZones[opt.slotIndex];
+        if (targetCard) {
+          targetCard.faceUp = !targetCard.faceUp;
+          addLog(
+            state,
+            `Deep One Harbinger flips ${CARD_BY_ID[targetCard.cardId]?.name} ${targetCard.faceUp ? 'face-up' : 'face-down'} (does not count as summoning).`,
+            'effect'
+          );
+        }
+      }
+    }
+
+    // If player declined TRIBUTE_SAVE, complete the destruction of Blackout Anarch
+    if (prompt.kind === 'TRIBUTE_SAVE' && action.chosenInstanceId === null && prompt.sourceInstanceId) {
+      const anarch = findCardAnywhere(chooser, prompt.sourceInstanceId);
+      if (anarch) {
+        if (prompt.fallbackZone === 'summon' && chooser.summonZone?.instanceId === anarch.instanceId) {
+          chooser.summonZone = null;
+        } else if (prompt.fallbackZone === 'ritual' && prompt.fallbackSlotIndex !== undefined) {
+          chooser.ritualZones[prompt.fallbackSlotIndex] = null;
+        }
+        resetCardForGrave(anarch);
+        chooser.cemetery.push(anarch);
+        addLog(state, `${prompt.sourceCardName} was destroyed and sent to the Cemetery.`, 'combat');
+        notifyCardDestroyedOnField(state);
       }
     }
 
@@ -1662,41 +1793,88 @@ export function applyGameAction(
         }
         const oppId = getOpponentIds(state, activeId)[0];
         const opp = oppId ? state.players[oppId] : null;
-        const oppSetIdx =
-          typeof action.payload?.oppSlotIndex === 'number'
-            ? action.payload.oppSlotIndex
-            : opp?.ritualZones.findIndex((s) => s !== null && !s.faceUp) ?? -1;
-
         const ownSet = player.ritualZones[ownSetIdx]!;
         if (oppId && !ownSet.revealedTo.includes(oppId)) ownSet.revealedTo.push(oppId);
-        if (opp && oppSetIdx >= 0 && opp.ritualZones[oppSetIdx]) {
-          const targetSet = opp.ritualZones[oppSetIdx]!;
-          if (!targetSet.revealedTo.includes(activeId)) targetSet.revealedTo.push(activeId);
-          addLog(
-            state,
-            `Bessel reveals ${CARD_BY_ID[ownSet.cardId]?.name} and Scrys ${opp.name}'s Ritual Zone ${oppSetIdx + 1}!`,
-            'effect'
-          );
-        } else {
-          addLog(state, `Bessel reveals ${CARD_BY_ID[ownSet.cardId]?.name} (opponent had no set cards to Scry).`, 'effect');
-        }
         card.usedAbilityThisTurn = true;
+
+        const oppHiddenOpts: EffectChoiceOption[] = [];
+        if (opp) {
+          opp.ritualZones.forEach((s, idx) => {
+            if (s && !s.faceUp && !s.revealedTo.includes(activeId)) {
+              oppHiddenOpts.push({
+                instanceId: s.instanceId,
+                cardId: s.cardId,
+                ownerId: oppId,
+                slotIndex: idx,
+                sublabel: `${opp.name} · Ritual Zone ${idx + 1}`,
+                isHiddenTarget: true,
+              });
+            }
+          });
+        }
+        if (oppHiddenOpts.length > 0) {
+          enqueueEffect(state, {
+            kind: 'SCRY_PEEK',
+            playerId: activeId,
+            sourceCardId: def.id,
+            sourceCardName: def.name,
+            keywordTag: 'Scry 1',
+            title: 'Bessel the Home Defender — Scry 1!',
+            description: `You revealed your set ${CARD_BY_ID[ownSet.cardId]?.name}. Choose an opponent’s face-down Ritual card to peek at.`,
+            options: oppHiddenOpts,
+            allowSkip: true,
+          });
+        } else {
+          addLog(state, `Bessel reveals ${CARD_BY_ID[ownSet.cardId]?.name} (opponent had no unrevealed set cards to Scry).`, 'effect');
+        }
         return { state };
       }
 
       if (def.id === 'deep-one-harbinger') {
         const targetSlot = typeof action.payload?.targetSlotIndex === 'number' ? action.payload.targetSlotIndex : -1;
-        const targetCard = targetSlot >= 0 ? player.ritualZones[targetSlot] : null;
-        if (!targetCard) return { state: prevState, error: 'Select a ritual card to flip.' };
-        const tDef = CARD_BY_ID[targetCard.cardId];
-        if (!tDef || tDef.type !== 'spirit') return { state: prevState, error: 'Deep One Harbinger can only flip a Spirit.' };
-        targetCard.faceUp = !targetCard.faceUp;
+        if (targetSlot >= 0) {
+          const targetCard = player.ritualZones[targetSlot];
+          if (!targetCard) return { state: prevState, error: 'Select a ritual card to flip.' };
+          const tDef = CARD_BY_ID[targetCard.cardId];
+          if (!tDef || tDef.type !== 'spirit') return { state: prevState, error: 'Deep One Harbinger can only flip a Spirit.' };
+          targetCard.faceUp = !targetCard.faceUp;
+          card.usedAbilityThisTurn = true;
+          addLog(
+            state,
+            `Deep One Harbinger flips ${tDef.name} ${targetCard.faceUp ? 'face-up' : 'face-down'} (does not count as summoning).`,
+            'effect'
+          );
+          return { state };
+        }
+        const spiritOpts: EffectChoiceOption[] = [];
+        player.ritualZones.forEach((s, idx) => {
+          if (s && idx !== action.slotIndex) {
+            const d = CARD_BY_ID[s.cardId];
+            if (d?.type === 'spirit') {
+              spiritOpts.push({
+                instanceId: s.instanceId,
+                cardId: s.cardId,
+                ownerId: activeId,
+                slotIndex: idx,
+                sublabel: `Ritual Zone ${idx + 1} (${s.faceUp ? 'Face-Up → Down' : 'Face-Down → Up'})`,
+              });
+            }
+          }
+        });
+        if (spiritOpts.length === 0) {
+          return { state: prevState, error: 'No other Spirit in your Ritual Zone to flip.' };
+        }
         card.usedAbilityThisTurn = true;
-        addLog(
-          state,
-          `Deep One Harbinger flips ${tDef.name} ${targetCard.faceUp ? 'face-up' : 'face-down'} (does not count as summoning).`,
-          'effect'
-        );
+        enqueueEffect(state, {
+          kind: 'FLIP_RITUAL_SPIRIT',
+          playerId: activeId,
+          sourceCardId: def.id,
+          sourceCardName: def.name,
+          title: 'Deep One Harbinger — Flip a Spirit!',
+          description: 'Choose a Spirit in your Ritual Zone to flip face-up or face-down (does not count as summoning).',
+          options: spiritOpts,
+          allowSkip: true,
+        });
         return { state };
       }
 

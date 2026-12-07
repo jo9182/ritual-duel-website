@@ -99,6 +99,32 @@ function choosePendingEffectOption(view: PlayerViewState, cpuId: PlayerId): Game
     return { type: 'RESOLVE_EFFECT_CHOICE', promptId: prompt.id, chosenInstanceId: null };
   }
 
+  // Always confirm Transform & Failed Vampire Recall-Summon & Scry Peek
+  if (
+    prompt.kind === 'TRANSFORM_CONFIRM' ||
+    prompt.kind === 'RECALL_SUMMON' ||
+    prompt.kind === 'SCRY_PEEK' ||
+    prompt.kind === 'FLIP_RITUAL_SPIRIT'
+  ) {
+    return {
+      type: 'RESOLVE_EFFECT_CHOICE',
+      promptId: prompt.id,
+      chosenInstanceId: prompt.options[0].instanceId,
+    };
+  }
+
+  // Tribute-save: pick the lowest-level card to Tribute so Anarch survives
+  if (prompt.kind === 'TRIBUTE_SAVE') {
+    const cheapest = [...prompt.options].sort(
+      (a, b) => (CARD_BY_ID[a.cardId]?.level ?? 5) - (CARD_BY_ID[b.cardId]?.level ?? 5)
+    );
+    return {
+      type: 'RESOLVE_EFFECT_CHOICE',
+      promptId: prompt.id,
+      chosenInstanceId: cheapest[0].instanceId,
+    };
+  }
+
   // Score each option intelligently based on prompt kind
   const ranked = [...prompt.options].sort((a, b) => {
     const da = CARD_BY_ID[a.cardId];

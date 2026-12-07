@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { KEYWORD_GLOSSARY } from '../../data/keywords';
 import { CardDefinition, Element } from '../../types/card';
 import { AttackBreakdown, ELEMENT_META } from '../../engine/elements';
 import { CardInstance } from '../../engine/state';
@@ -240,7 +241,11 @@ export const RitualCard: React.FC<RitualCardProps> = ({
             {card.keywords.length > 0 && (
               <div className="rcard-keywords">
                 {card.keywords.slice(0, scale === 'board' ? 2 : 5).map((kw, i) => (
-                  <span key={`${kw.id}-${i}`} className="rcard-kw-chip">
+                  <span
+                    key={`${kw.id}-${i}`}
+                    className="rcard-kw-chip"
+                    title={`${kw.id}${kw.value !== undefined ? ` ${kw.value}` : ''}: ${KEYWORD_GLOSSARY[kw.id]?.summary ?? ''}`}
+                  >
                     {kw.id}
                     {kw.value !== undefined ? ` ${kw.value}` : ''}
                   </span>
@@ -328,7 +333,11 @@ export const RitualCard: React.FC<RitualCardProps> = ({
             {card.keywords.length > 0 && (
               <div className="rcard-keywords">
                 {card.keywords.slice(0, scale === 'board' ? 2 : 5).map((kw, i) => (
-                  <span key={`${kw.id}-${i}`} className="rcard-kw-chip">
+                  <span
+                    key={`${kw.id}-${i}`}
+                    className="rcard-kw-chip"
+                    title={`${kw.id}${kw.value !== undefined ? ` ${kw.value}` : ''}: ${KEYWORD_GLOSSARY[kw.id]?.summary ?? ''}`}
+                  >
                     {kw.id}
                     {kw.value !== undefined ? ` ${kw.value}` : ''}
                   </span>
@@ -380,13 +389,98 @@ export const RitualCard: React.FC<RitualCardProps> = ({
 
 export const CardBack: React.FC<{
   scale?: CardScale;
+  styleVariant?: CardVisualStyle;
   label?: string;
   counters?: Record<string, number>;
   selected?: boolean;
   targetable?: boolean;
   onClick?: (e: React.MouseEvent) => void;
-}> = ({ scale = 'board', label, counters, selected, targetable, onClick }) => {
+}> = ({ scale = 'board', styleVariant, label, counters, selected, targetable, onClick }) => {
+  const storeCardStyle = useGameStore((s) => s.cardStyle);
+  const activeStyle: CardVisualStyle = styleVariant ?? storeCardStyle;
   const revenge = counters?.revenge ?? 0;
+
+  // Official ("classic") hand-inked watercolor "RD" card back matching the physical prototype!
+  if (activeStyle === 'classic') {
+    return (
+      <div
+        className={`rcard-wrap ${onClick ? 'interactive' : ''} ${selected ? 'selected' : ''} ${
+          targetable ? 'targetable' : ''
+        }`}
+        style={{ '--card-w': SCALE_WIDTH[scale] } as React.CSSProperties}
+        onClick={onClick}
+      >
+        <div className={`rcard rcard-back-classic scale-${scale}`}>
+          <div className="rcard-back-classic-inner">
+            {revenge > 0 && (
+              <div className="rcard-status-strip">
+                <span className="rcard-stamp rcard-stamp-revenge">REV ×{revenge}</span>
+              </div>
+            )}
+            <svg
+              viewBox="0 0 100 140"
+              className="rcard-back-rd-svg"
+              aria-label="Ritual Duel Card Back"
+            >
+              <defs>
+                <radialGradient id="rd-wash" cx="50%" cy="48%" r="62%">
+                  <stop offset="0%" stopColor="#d9a8b2" stopOpacity="0.9" />
+                  <stop offset="60%" stopColor="#c78c9a" stopOpacity="0.88" />
+                  <stop offset="100%" stopColor="#e8c8ce" stopOpacity="0.95" />
+                </radialGradient>
+                <linearGradient id="rd-purple" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#b082c9" />
+                  <stop offset="50%" stopColor="#9d6cb8" />
+                  <stop offset="100%" stopColor="#8959a6" />
+                </linearGradient>
+                <linearGradient id="rd-blue" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#a9b5dc" />
+                  <stop offset="100%" stopColor="#8695c7" />
+                </linearGradient>
+              </defs>
+
+              {/* Soft rose-mauve watercolor wash paper background */}
+              <rect x="4" y="4" width="92" height="132" rx="2" fill="url(#rd-wash)" stroke="#4c3540" strokeWidth="1.2" opacity="0.95" />
+              {/* Subtle watercolor pigment mottling */}
+              <ellipse cx="32" cy="96" rx="22" ry="26" fill="#9c6677" opacity="0.16" />
+              <ellipse cx="72" cy="40" rx="20" ry="24" fill="#b87e8f" opacity="0.14" />
+
+              {/* Outer hand-inked Purple "R" */}
+              <path
+                d="M 16 14 L 58 15 C 79 16 86 30 85 48 C 84 63 75 73 61 76 L 88 127 L 69 127 L 45 79 L 33 79 L 32 127 L 15 127 Z"
+                fill="url(#rd-purple)"
+                stroke="#35203b"
+                strokeWidth="2.4"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+
+              {/* Nested Periwinkle-Blue "D" inside the upper counter of the R */}
+              <path
+                d="M 31 24 L 53 25 C 67 26 73 35 72 47 C 71 58 65 65 52 66 L 31 66 Z"
+                fill="url(#rd-blue)"
+                stroke="#2c2438"
+                strokeWidth="2.3"
+                strokeLinejoin="round"
+              />
+              {/* Inner cutout of the "D" revealing rose wash */}
+              <path
+                d="M 41 34 L 51 34 C 58 35 61 40 60 46 C 59 53 56 56 50 57 L 41 57 Z"
+                fill="url(#rd-wash)"
+                stroke="#2c2438"
+                strokeWidth="2.1"
+                strokeLinejoin="round"
+              />
+            </svg>
+            {label && label !== 'RITUAL DUEL' && (
+              <div className="rcard-back-classic-label">{label}</div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className={`rcard-wrap ${onClick ? 'interactive' : ''} ${selected ? 'selected' : ''} ${

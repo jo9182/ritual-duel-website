@@ -123,15 +123,24 @@ export type PendingEffectKind =
   | 'CALL_CARD'
   | 'PLACE_COUNTERS'
   | 'RECALL_CARD'
-  | 'DREDGE_CARD';
+  | 'DREDGE_CARD'
+  | 'TRIBUTE_SAVE'
+  | 'TRANSFORM_CONFIRM'
+  | 'RECALL_SUMMON'
+  | 'SCRY_PEEK'
+  | 'FLIP_RITUAL_SPIRIT';
 
 export interface EffectChoiceOption {
-  /** instanceId of the candidate card (in deck, cemetery, abyss, or opponent field) */
+  /** instanceId of the candidate card (or slot key like "slot-0" for RECALL_SUMMON) */
   instanceId: string;
   cardId: string;
   ownerId: PlayerId;
   /** Optional subtitle shown in popup (e.g., "Summon Zone", "Ritual 2", "Cost: 3 Fortitude") */
   sublabel?: string;
+  /** Optional ritual slot index for slot-targeted prompts */
+  slotIndex?: number;
+  /** True when the candidate is a hidden opponent card (e.g. Scry target) */
+  isHiddenTarget?: boolean;
 }
 
 export interface PendingEffectPrompt {
@@ -140,6 +149,8 @@ export interface PendingEffectPrompt {
   playerId: PlayerId;
   sourceCardId: string;
   sourceCardName: string;
+  /** Keyword badge highlighted in the Duel Links walkthrough header */
+  keywordTag?: string;
   title: string;
   description: string;
   options: EffectChoiceOption[];
@@ -151,6 +162,11 @@ export interface PendingEffectPrompt {
   thenMillCount?: number;
   /** Optional fortitude cost map by instanceId (e.g. Our Lady of the Crimson Night) */
   fortitudeCostByInstance?: Record<string, number>;
+  /** Source card instanceId for Transform / Tribute-save / Recall-summon */
+  sourceInstanceId?: string;
+  /** Zone info for Tribute-save fallback destruction if skipped */
+  fallbackZone?: 'summon' | 'ritual';
+  fallbackSlotIndex?: number;
 }
 
 export interface LogEntry {

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, Dices, Eye, Flag, LogOut, RefreshCw, Scissors, Settings, Shield, Swords, X } from 'lucide-react';
 import { CARD_BY_ID } from '../../data/cardLoader';
+import { KEYWORD_GLOSSARY } from '../../data/keywords';
 import { cardHasLore, getKeywordValue } from '../../engine/elements';
 import {
   computeSpiritAttackBreakdown,
@@ -607,29 +608,55 @@ export const DuelTable: React.FC = () => {
             )}
           </section>
 
-          {/* Combat Prompt Bar */}
+          {/* Combat Prompt Bar + Duel Links Active Keyword Walkthrough */}
           {isMyTurn && viewState.phase === 'COMBAT' && (
-            <div className="context-action-bar">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Swords size={18} color="var(--wax-crimson)" />
-                <span>
-                  {legalAttackTargets.length > 0
-                    ? dissipationMax > 1
-                      ? `Dissipation ${dissipationMax}: Click up to ${dissipationMax} opponent Ritual Zone targets (or 1 Summon target) to strike!`
-                      : 'Combat Phase: Click a pulsing opponent card to attack with your Summoned Spirit.'
-                    : 'No available attacks (either Summon Zone is empty, Fatigued, already attacked, or opponent has no cards on field).'}
-                </span>
+            <div className="context-action-bar" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Swords size={18} color="var(--wax-crimson)" />
+                  <span>
+                    {legalAttackTargets.length > 0
+                      ? dissipationMax > 1
+                        ? `Dissipation ${dissipationMax}: Click up to ${dissipationMax} opponent Ritual Zone targets (or 1 Summon target) to strike simultaneously!`
+                        : 'Combat Phase: Click a pulsing opponent card to attack with your Summoned Spirit.'
+                      : 'No available attacks (either Summon Zone is empty, Fatigued, already attacked, or opponent has no cards on field).'}
+                  </span>
+                </div>
+                {dissipationSelection.length > 0 && (
+                  <button
+                    className="ink-btn ink-btn-crimson"
+                    onClick={() => {
+                      dispatchGameAction({ type: 'DECLARE_ATTACK', targets: dissipationSelection });
+                      setDissipationSelection([]);
+                    }}
+                  >
+                    Strike {dissipationSelection.length} Target(s)
+                  </button>
+                )}
               </div>
-              {dissipationSelection.length > 0 && (
-                <button
-                  className="ink-btn ink-btn-crimson"
-                  onClick={() => {
-                    dispatchGameAction({ type: 'DECLARE_ATTACK', targets: dissipationSelection });
-                    setDissipationSelection([]);
+
+              {selfSummonDef && selfSummonDef.keywords.length > 0 && (
+                <div
+                  style={{
+                    borderTop: '1px dotted var(--ink-hairline)',
+                    paddingTop: 5,
+                    fontSize: '0.84rem',
+                    color: 'var(--ink-sepia)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '0.45rem 1rem',
                   }}
                 >
-                  Strike {dissipationSelection.length} Target(s)
-                </button>
+                  {selfSummonDef.keywords.map((kw, i) => (
+                    <span key={`${kw.id}-${i}`}>
+                      <strong>
+                        {kw.id}
+                        {kw.value !== undefined ? ` ${kw.value}` : ''}:
+                      </strong>{' '}
+                      {KEYWORD_GLOSSARY[kw.id]?.summary}
+                    </span>
+                  ))}
+                </div>
               )}
             </div>
           )}
@@ -888,6 +915,36 @@ export const DuelTable: React.FC = () => {
                     )}
                   </div>
                 )}
+
+              {/* Duel Links Keyword Walkthrough for the currently selected card */}
+              {(() => {
+                const guideDef = selectedHandDef ?? selectedRitualDef ?? activeFieldCardForAbility?.def ?? null;
+                if (!guideDef || guideDef.keywords.length === 0) return null;
+                return (
+                  <div
+                    style={{
+                      width: '100%',
+                      borderTop: '1px dotted var(--ink-hairline)',
+                      paddingTop: 5,
+                      fontSize: '0.84rem',
+                      color: 'var(--ink-sepia)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 2,
+                    }}
+                  >
+                    {guideDef.keywords.map((kw, i) => (
+                      <div key={`${kw.id}-${i}`}>
+                        <strong style={{ color: 'var(--ink-black)' }}>
+                          {kw.id}
+                          {kw.value !== undefined ? ` ${kw.value}` : ''}:
+                        </strong>{' '}
+                        {KEYWORD_GLOSSARY[kw.id]?.summary}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -1113,7 +1170,7 @@ export const DuelTable: React.FC = () => {
           >
             <div style={{ borderBottom: '2px solid var(--wax-crimson)', paddingBottom: '0.55rem' }}>
               <div style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', color: 'var(--wax-crimson)', letterSpacing: '0.06em' }}>
-                ⚡ EFFECT TRIGGERED
+                ⚡ {viewState.pendingEffect.keywordTag ? `KEYWORD WALKTHROUGH · ${viewState.pendingEffect.keywordTag.toUpperCase()}` : 'EFFECT TRIGGERED'}
               </div>
               <h2 style={{ fontSize: '1.5rem', marginTop: 2 }}>{viewState.pendingEffect.title}</h2>
               <p style={{ margin: '0.35rem 0 0', color: 'var(--ink-iron)' }}>
@@ -1131,8 +1188,8 @@ export const DuelTable: React.FC = () => {
               }}
             >
               {viewState.pendingEffect.options.map((opt) => {
-                const def = CARD_BY_ID[opt.cardId];
-                if (!def) return null;
+                const def = opt.cardId ? CARD_BY_ID[opt.cardId] : null;
+                if (!def && !opt.isHiddenTarget) return null;
                 return (
                   <div
                     key={opt.instanceId}
@@ -1143,19 +1200,34 @@ export const DuelTable: React.FC = () => {
                       gap: 6,
                     }}
                   >
-                    <RitualCard
-                      card={def}
-                      scale="hand"
-                      playable
-                      onClick={() =>
-                        dispatchGameAction({
-                          type: 'RESOLVE_EFFECT_CHOICE',
-                          promptId: viewState.pendingEffect!.id,
-                          chosenInstanceId: opt.instanceId,
-                        })
-                      }
-                      onInspect={setInspectedCardId}
-                    />
+                    {opt.isHiddenTarget ? (
+                      <CardBack
+                        scale="hand"
+                        label={opt.sublabel ?? 'SET CARD'}
+                        targetable
+                        onClick={() =>
+                          dispatchGameAction({
+                            type: 'RESOLVE_EFFECT_CHOICE',
+                            promptId: viewState.pendingEffect!.id,
+                            chosenInstanceId: opt.instanceId,
+                          })
+                        }
+                      />
+                    ) : (
+                      <RitualCard
+                        card={def!}
+                        scale="hand"
+                        playable
+                        onClick={() =>
+                          dispatchGameAction({
+                            type: 'RESOLVE_EFFECT_CHOICE',
+                            promptId: viewState.pendingEffect!.id,
+                            chosenInstanceId: opt.instanceId,
+                          })
+                        }
+                        onInspect={setInspectedCardId}
+                      />
+                    )}
                     {opt.sublabel && (
                       <span className="marginalia" style={{ fontSize: '0.9rem' }}>
                         {opt.sublabel}
@@ -1172,7 +1244,7 @@ export const DuelTable: React.FC = () => {
                         })
                       }
                     >
-                      Select
+                      {opt.isHiddenTarget ? 'Scry This Card' : 'Select'}
                     </button>
                   </div>
                 );
