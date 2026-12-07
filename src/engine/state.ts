@@ -1,0 +1,251 @@
+import { CardDefinition, Element } from '../types/card';
+
+export type PlayerId = string;
+
+export type GamePhase =
+  | 'SETUP_CUT'
+  | 'SETUP_ROLL'
+  | 'DRAW'
+  | 'RESTORATION'
+  | 'LAY'
+  | 'COMBAT'
+  | 'END'
+  | 'PACT_VOTE'
+  | 'GAME_OVER';
+
+export type ZoneName =
+  | 'deck'
+  | 'hand'
+  | 'ritual'
+  | 'summon'
+  | 'land'
+  | 'cemetery'
+  | 'abyss';
+
+export interface CardInstance {
+  instanceId: string;
+  cardId: string;
+  ownerId: PlayerId;
+  faceUp: boolean;
+  setOnTurn: number | null;
+  enteredFieldOnTurn: number | null;
+  currentFortitude: number;
+  hasAttackedThisTurn: boolean;
+  /** Freeform named counters: revenge, D, atkMod, fortMod, tempAtkMod, etc. */
+  counters: Record<string, number>;
+  /** Players who have peeked at this face-down card (e.g. via Scry) */
+  revealedTo: PlayerId[];
+  /** Used once-per-turn card abilities this turn */
+  usedAbilityThisTurn?: boolean;
+}
+
+/** Sanitized placeholder for hidden opponent cards over WebRTC */
+export interface HiddenCardInstance {
+  instanceId: string;
+  ownerId: PlayerId;
+  hidden: true;
+  faceUp: false;
+  counters: Record<string, number>;
+}
+
+export type VisibleCardInstance = CardInstance | HiddenCardInstance;
+
+export function isHiddenCard(card: VisibleCardInstance): card is HiddenCardInstance {
+  return 'hidden' in card && card.hidden === true;
+}
+
+export interface TurnBudgets {
+  setUsed: boolean;
+  shiftUsed: boolean;
+  summonUsed: boolean;
+  landUsed: boolean;
+}
+
+export interface PlayerState {
+  id: PlayerId;
+  name: string;
+  fortitude: number;
+  deck: CardInstance[];
+  hand: CardInstance[];
+  /** Five ritual zones arranged in a pentagram (indices 0..4) */
+  ritualZones: (CardInstance | null)[];
+  summonZone: CardInstance | null;
+  landZone: CardInstance | null;
+  cemetery: CardInstance[];
+  abyss: CardInstance[];
+  turnBudgets: TurnBudgets;
+  hasCompletedFirstDraw: boolean;
+  hasCutOpponentDeck: boolean;
+  initiativeRoll: number | null;
+  pactVote: PlayerId | null;
+  /** Temporary Vampire-buff or similar aura active until player's next restoration */
+  tempLoreAtkBuffs: { lore: string; delta: number }[];
+}
+
+export interface SanitizedPlayerState {
+  id: PlayerId;
+  name: string;
+  fortitude: number;
+  deckCount: number;
+  /** Full deck is only included for own player (so Call/Transform search works) or empty for opponent */
+  deck: CardInstance[];
+  hand: VisibleCardInstance[];
+  ritualZones: (VisibleCardInstance | null)[];
+  summonZone: VisibleCardInstance | null;
+  landZone: VisibleCardInstance | null;
+  cemetery: CardInstance[];
+  abyss: CardInstance[];
+  turnBudgets: TurnBudgets;
+  hasCompletedFirstDraw: boolean;
+  hasCutOpponentDeck: boolean;
+  initiativeRoll: number | null;
+  pactVote: PlayerId | null;
+  tempLoreAtkBuffs: { lore: string; delta: number }[];
+}
+
+export interface CombatTargetRef {
+  playerId: PlayerId;
+  zone: 'summon' | 'ritual' | 'land';
+  slotIndex?: number;
+  instanceId: string;
+}
+
+export interface PendingCombat {
+  attackerPlayerId: PlayerId;
+  attackerInstanceId: string;
+  targets: CombatTargetRef[];
+  /** Defender has a Blocker or Varney redirect opportunity before resolution */
+  awaitingBlockDecisionFrom: PlayerId | null;
+  blockedByInstanceId?: string | null;
+}
+
+export type PendingEffectKind =
+  | 'CALL_CARD'
+  | 'PLACE_COUNTERS'
+  | 'RECALL_CARD'
+  | 'DREDGE_CARD';
+
+export interface EffectChoiceOption {
+  /** instanceId of the candidate card (in deck, cemetery, abyss, or opponent field) */
+  instanceId: string;
+  cardId: string;
+  ownerId: PlayerId;
+  /** Optional subtitle shown in popup (e.g., "Summon Zone", "Ritual 2", "Cost: 3 Fortitude") */
+  sublabel?: string;
+}
+
+export interface PendingEffectPrompt {
+  id: string;
+  kind: PendingEffectKind;
+  playerId: PlayerId;
+  sourceCardId: string;
+  sourceCardName: string;
+  title: string;
+  description: string;
+  options: EffectChoiceOption[];
+  allowSkip: boolean;
+  /** Payload metadata used when resolving */
+  counterName?: string;
+  counterAmount?: number;
+  /** Optional post-choice mill count (e.g. Ast-spn mills 5 after calling) */
+  thenMillCount?: number;
+  /** Optional fortitude cost map by instanceId (e.g. Our Lady of the Crimson Night) */
+  fortitudeCostByInstance?: Record<string, number>;
+}
+
+export interface LogEntry {
+  id: string;
+  turn: number;
+  phase: GamePhase;
+  timestamp: number;
+  text: string;
+  kind: 'phase' | 'action' | 'combat' | 'effect' | 'abyss' | 'override' | 'system';
+}
+
+export interface GameState {
+  matchId: string;
+  seq: number;
+  turnNumber: number;
+  phase: GamePhase;
+  turnOrder: PlayerId[];
+  activePlayerIndex: number;
+  players: Record<PlayerId, PlayerState>;
+  pendingCombat: PendingCombat | null;
+  pendingEffects: PendingEffectPrompt[];
+  lastRollSummary: string | null;
+  winnerId: PlayerId | 'DRAW_ALL_LOSE' | null;
+  winReason: string | null;
+  log: LogEntry[];
+  /** Custom card registry overrides if any */
+  rngSeed: number;
+}
+
+export interface PlayerViewState {
+  viewerId: PlayerId;
+  matchId: string;
+  seq: number;
+  turnNumber: number;
+  phase: GamePhase;
+  turnOrder: PlayerId[];
+  activePlayerIndex: number;
+  players: Record<PlayerId, SanitizedPlayerState>;
+  pendingCombat: PendingCombat | null;
+  pendingEffect: PendingEffectPrompt | null;
+  lastRollSummary: string | null;
+  winnerId: PlayerId | 'DRAW_ALL_LOSE' | null;
+  winReason: string | null;
+  log: LogEntry[];
+}
+
+export type GameAction =
+  | { type: 'CUT_DECK'; cutIndex: number }
+  | { type: 'ROLL_INITIATIVE' }
+  | { type: 'ADVANCE_PHASE' }
+  | { type: 'SET_IN_RITUAL'; handInstanceId: string; slotIndex: number }
+  | { type: 'PLAY_TO_RITUAL'; handInstanceId: string; slotIndex: number }
+  | { type: 'SUMMON_FROM_HAND'; handInstanceId: string }
+  | { type: 'ACTIVATE_RITUAL_CARD'; slotIndex: number }
+  | { type: 'SHIFT_CARD'; ritualSlotIndex: number }
+  | { type: 'PLAY_LAND'; handInstanceId: string }
+  | { type: 'DECLARE_ATTACK'; targets: CombatTargetRef[] }
+  | { type: 'BLOCK_DECISION'; acceptBlock: boolean; blockerInstanceId?: string }
+  | { type: 'RESOLVE_EFFECT_CHOICE'; promptId: string; chosenInstanceId: string | null }
+  | { type: 'USE_CARD_ABILITY'; zone: 'summon' | 'ritual'; slotIndex?: number; payload?: Record<string, unknown> }
+  | { type: 'CAST_PACT_VOTE'; nomineePlayerId: PlayerId }
+  | { type: 'FORFEIT' }
+  // Wizard's Table Override (manual logged controls for playtesting & custom rulings)
+  | { type: 'OVERRIDE_ADJUST_FORTITUDE'; targetPlayerId: PlayerId; delta: number; note?: string }
+  | {
+      type: 'OVERRIDE_MOVE_CARD';
+      ownerId: PlayerId;
+      instanceId: string;
+      toZone: ZoneName;
+      toSlotIndex?: number;
+      faceUp?: boolean;
+    }
+  | { type: 'OVERRIDE_FLIP_CARD'; ownerId: PlayerId; instanceId: string }
+  | {
+      type: 'OVERRIDE_SET_COUNTER';
+      ownerId: PlayerId;
+      instanceId: string;
+      counter: string;
+      delta: number;
+    }
+  | { type: 'OVERRIDE_DRAW'; targetPlayerId: PlayerId; count: number }
+  | { type: 'OVERRIDE_MILL'; targetPlayerId: PlayerId; count: number }
+  | { type: 'OVERRIDE_SHUFFLE_DECK'; targetPlayerId: PlayerId }
+  | { type: 'OVERRIDE_SCRY_PEEK'; targetPlayerId: PlayerId; slotIndex: number }
+  | { type: 'OVERRIDE_NOTE'; text: string };
+
+export interface ActionResult {
+  state: GameState;
+  error?: string;
+}
+
+export type CardLookup = (cardId: string) => CardDefinition;
+
+export interface EffectiveElementInfo {
+  element: Element;
+  fromGear?: string;
+  fromBlackout?: boolean;
+}

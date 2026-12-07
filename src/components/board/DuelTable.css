@@ -1,0 +1,514 @@
+/* ============================================================
+   PENTAGRAM PLAYMAT & DUEL TABLE LAYOUT
+   Responsive from widescreen monitors down to thin mobile panes
+   ============================================================ */
+
+.duel-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 0.65rem;
+  gap: 0.65rem;
+  max-width: 1540px;
+  margin: 0 auto;
+}
+
+.duel-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0.55rem 0.9rem;
+}
+
+.phase-rail {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.phase-stamp {
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  letter-spacing: 0.05em;
+  padding: 0.25rem 0.62rem;
+  border: 1.5px solid var(--ink-hairline);
+  border-radius: 3px;
+  background: rgba(255, 250, 238, 0.45);
+  color: var(--ink-sepia);
+}
+
+.phase-stamp.active {
+  background: var(--wax-crimson);
+  color: var(--paper-cream);
+  border-color: var(--wax-crimson-dark);
+  box-shadow: 1.5px 1.5px 0 var(--ink-black);
+  transform: rotate(-1deg);
+}
+
+.duel-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 315px;
+  gap: 0.75rem;
+  align-items: start;
+  flex: 1;
+}
+
+@media (max-width: 1120px) {
+  .duel-main-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .side-folio {
+    position: static !important;
+    max-height: none !important;
+  }
+}
+
+.playmat-arena {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: clamp(0.45rem, 1.5vw, 0.85rem);
+  overflow: hidden;
+  min-width: 0;
+}
+
+/* Opponent Compact Strip */
+.opponent-board-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.55rem 0.65rem;
+  background: rgba(43, 35, 27, 0.06);
+  border: 1.5px dashed var(--ink-sepia);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.player-hud-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.fortitude-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.18rem 0.6rem;
+  border: 2px solid var(--wax-crimson-dark);
+  background: #fbf2ec;
+  color: var(--wax-crimson);
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 700;
+  border-radius: 999px;
+}
+
+.ritual-lv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.18rem 0.6rem;
+  border: 1.5px solid var(--ink-black);
+  background: var(--paper-cream);
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  border-radius: 3px;
+}
+
+.opp-zones-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding: 0.25rem;
+}
+
+/* Responsive board card sizing token */
+.playmat-arena {
+  --board-card-w: 106px;
+  --opp-card-w: 78px;
+}
+
+.zone-slot-box {
+  position: relative;
+  width: calc(var(--slot-card-w, var(--board-card-w)) + 6px);
+  height: calc(var(--slot-card-w, var(--board-card-w)) * 1.4 + 6px);
+  border: 1.75px dashed rgba(43, 35, 27, 0.42);
+  border-radius: 9px;
+  background: rgba(251, 246, 234, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.zone-slot-box .rcard-wrap {
+  --card-w: var(--slot-card-w, var(--board-card-w)) !important;
+}
+
+.zone-slot-box.summon-slot {
+  border-style: double;
+  border-width: 3px;
+  border-color: var(--wax-crimson);
+  background: rgba(143, 35, 27, 0.05);
+}
+
+.zone-slot-box.drop-ready {
+  border-color: var(--herb-green);
+  border-style: solid;
+  background: rgba(35, 88, 52, 0.14);
+  box-shadow: 0 0 14px rgba(35, 88, 52, 0.34);
+  cursor: pointer;
+}
+
+.zone-slot-label {
+  font-family: var(--font-display);
+  font-size: clamp(0.54rem, 1.3vw, 0.72rem);
+  letter-spacing: 0.05em;
+  color: var(--ink-faded);
+  text-align: center;
+  pointer-events: none;
+  padding: 0 3px;
+  line-height: 1.15;
+}
+
+/* ============================================================
+   TRUE PENTAGRAM PLAYMAT CANVAS (Always preserves pentagram!)
+   ============================================================ */
+.pentagram-board-grid {
+  display: grid;
+  grid-template-columns: 122px minmax(0, 1fr) 122px;
+  grid-template-areas: 'left center right';
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.side-pile-left {
+  grid-area: left;
+}
+
+.pentagram-center-wrap {
+  grid-area: center;
+  min-width: 0;
+  width: 100%;
+}
+
+.side-pile-right {
+  grid-area: right;
+}
+
+.side-pile-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.pile-card-btn {
+  width: 112px;
+  padding: 0.5rem 0.4rem;
+  border: 1.75px solid var(--ink-black);
+  border-radius: 6px;
+  background: rgba(251, 246, 234, 0.85);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-family: var(--font-display);
+  box-shadow: 2px 2px 0 rgba(25, 21, 17, 0.48);
+  transition: transform 0.12s ease;
+}
+
+.pile-card-btn:hover {
+  transform: translateY(-2px);
+  background: #fffaf0;
+}
+
+.pile-abyss {
+  background: radial-gradient(circle at 50% 50%, #2a221c 0%, #17120e 100%);
+  color: #efe2c4;
+  border-color: #0e0b08;
+}
+
+.pile-abyss:hover {
+  background: radial-gradient(circle at 50% 50%, #382c24 0%, #1c1611 100%);
+}
+
+/* Geometric Pentagram Stage — fluidly scaled, never collapses into a vertical list */
+.pentagram-stage {
+  position: relative;
+  width: 100%;
+  max-width: 660px;
+  height: 525px;
+  margin: 0 auto;
+}
+
+.pentagram-stage.opp-pentagram {
+  --slot-card-w: var(--opp-card-w);
+  max-width: 580px;
+  height: 395px;
+}
+
+.pentagram-svg-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.pentagram-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+}
+
+/* Medium / Narrow Split-Screen Breakpoint (<= 880px):
+   Keep pentagram intact and place Left/Right piles cleanly side-by-side underneath! */
+@media (max-width: 880px) {
+  .playmat-arena {
+    --board-card-w: clamp(66px, 16vw, 94px);
+    --opp-card-w: clamp(54px, 12.5vw, 72px);
+  }
+
+  .pentagram-board-grid {
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas:
+      'center center'
+      'left right';
+    gap: 0.6rem;
+    align-items: start;
+  }
+
+  .side-pile-column {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.45rem;
+    background: rgba(43, 35, 27, 0.045);
+    border: 1px dashed var(--ink-hairline);
+    border-radius: 4px;
+  }
+
+  .side-pile-column .zone-slot-box {
+    --slot-card-w: clamp(60px, 14vw, 84px);
+  }
+
+  .pile-card-btn {
+    width: auto;
+    min-width: 88px;
+    padding: 0.4rem 0.65rem;
+  }
+
+  .pentagram-stage {
+    max-width: 520px;
+    height: clamp(335px, 84vw, 470px);
+  }
+
+  .pentagram-stage.opp-pentagram {
+    max-width: 470px;
+    height: clamp(275px, 66vw, 360px);
+  }
+}
+
+@media (max-width: 480px) {
+  .duel-shell {
+    padding: 0.35rem;
+    gap: 0.45rem;
+  }
+  .duel-topbar {
+    padding: 0.45rem 0.6rem;
+  }
+  .playmat-arena {
+    --board-card-w: clamp(58px, 16.5vw, 72px);
+    --opp-card-w: clamp(48px, 13.5vw, 60px);
+  }
+  .pentagram-stage {
+    height: clamp(305px, 90vw, 370px);
+  }
+  .pentagram-stage.opp-pentagram {
+    height: clamp(255px, 74vw, 305px);
+  }
+  .pentagram-board-grid {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      'center'
+      'left'
+      'right';
+  }
+}
+
+/* Action Budget Strip */
+.budget-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0.45rem 0.7rem;
+  background: rgba(255, 250, 238, 0.74);
+  border: 1.5px solid var(--ink-iron);
+  border-radius: 4px;
+}
+
+.budget-pill {
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--ink-iron);
+  background: var(--paper-cream);
+}
+
+.budget-pill.used {
+  opacity: 0.48;
+  text-decoration: line-through;
+  background: rgba(43, 35, 27, 0.1);
+}
+
+/* Hand Fan — safe scrollable container so leftmost card is ALWAYS reachable! */
+.hand-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.6rem 0.65rem;
+  background: rgba(43, 35, 27, 0.07);
+  border-top: 2px solid var(--ink-iron);
+  border-radius: 4px;
+  min-width: 0;
+}
+
+.hand-cards-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  padding: 0.6rem 0.35rem 0.55rem;
+  -webkit-overflow-scrolling: touch;
+}
+
+.hand-cards-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 0.55rem;
+  width: max-content;
+  margin: 0 auto;
+  padding: 0 0.25rem;
+}
+
+@media (max-width: 720px) {
+  .hand-cards-row .rcard-wrap {
+    --card-w: 132px !important;
+  }
+}
+
+.context-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.55rem 0.8rem;
+  background: #fbf4e3;
+  border: 2px solid var(--wax-crimson);
+  border-radius: 4px;
+  box-shadow: 2px 2px 0 rgba(25, 21, 17, 0.35);
+}
+
+/* Side Drawer Folio */
+.side-folio {
+  padding: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-height: calc(100vh - 84px);
+  position: sticky;
+  top: 0.65rem;
+  overflow-y: auto;
+}
+
+.folio-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1.5px solid var(--ink-black);
+  padding-bottom: 6px;
+}
+
+.folio-tab {
+  flex: 1;
+  padding: 0.35rem 0.4rem;
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  border: 1px solid var(--ink-iron);
+  background: rgba(255, 250, 238, 0.5);
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+.folio-tab.active {
+  background: var(--ink-black);
+  color: var(--paper-cream);
+}
+
+.log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: 440px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.log-item {
+  font-size: 0.88rem;
+  padding: 0.35rem 0.5rem;
+  border-left: 3px solid var(--ink-hairline);
+  background: rgba(255, 250, 238, 0.65);
+  border-radius: 0 3px 3px 0;
+}
+
+.log-item.combat {
+  border-left-color: var(--wax-crimson);
+}
+.log-item.effect {
+  border-left-color: var(--el-water);
+}
+.log-item.abyss {
+  border-left-color: #191511;
+  background: rgba(25, 21, 17, 0.11);
+}
+.log-item.override {
+  border-left-color: var(--ochre-gold);
+  font-family: var(--font-hand);
+  font-size: 0.98rem;
+}
+.log-item.phase {
+  border-left-color: var(--herb-green);
+  font-style: italic;
+}
+
+/* Responsive Deck Builder layout helper */
+.deck-builder-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+@media (max-width: 920px) {
+  .deck-builder-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

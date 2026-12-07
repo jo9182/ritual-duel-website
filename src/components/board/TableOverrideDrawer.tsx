@@ -1,0 +1,386 @@
+import React, { useState } from 'react';
+import { CARD_BY_ID } from '../../data/cardLoader';
+import { computeSpiritAttackBreakdown } from '../../engine/queries';
+import { GameAction, isHiddenCard, PlayerId, PlayerViewState } from '../../engine/state';
+import { useGameStore } from '../../store/gameStore';
+import { WuXingWheel } from '../ink/WuXingWheel';
+
+export const TableOverrideDrawer: React.FC<{
+  viewState: PlayerViewState;
+  selfId: PlayerId;
+  oppId: PlayerId;
+  dispatch: (action: GameAction) => void;
+  sendPing: (doodle: string) => void;
+}> = ({ viewState, selfId, oppId, dispatch, sendPing }) => {
+  const showDoodlePings = useGameStore((s) => s.settings.showDoodlePings);
+  const [tab, setTab] = useState<'log' | 'elements' | 'override'>('log');
+  const [noteText, setNoteText] = useState('');
+
+  const self = viewState.players[selfId];
+  const opp = viewState.players[oppId];
+
+  const summonCard = self.summonZone && !isHiddenCard(self.summonZone) ? self.summonZone : null;
+  const summonBd = summonCard
+    ? computeSpiritAttackBreakdown(viewState, selfId, summonCard, 'summon')
+    : null;
+
+  const allFieldCards = [
+    ...(self.summonZone && !isHiddenCard(self.summonZone)
+      ? [{ ownerId: selfId, label: `You · Summon: ${CARD_BY_ID[self.summonZone.cardId]?.name}`, card: self.summonZone }]
+      : []),
+    ...self.ritualZones
+      .map((s, i) =>
+        s && !isHiddenCard(s)
+          ? { ownerId: selfId, label: `You · R${i + 1}: ${CARD_BY_ID[s.cardId]?.name}`, card: s }
+          : null
+      )
+      .filter((x): x is NonNullable<typeof x> => x !== null),
+    ...(opp?.summonZone && !isHiddenCard(opp.summonZone)
+      ? [{ ownerId: oppId, label: `Opp · Summon: ${CARD_BY_ID[opp.summonZone.cardId]?.name}`, card: opp.summonZone }]
+      : []),
+    ...(opp?.ritualZones ?? [])
+      .map((s, i) =>
+        s
+          ? {
+              ownerId: oppId,
+              label: `Opp · R${i + 1}: ${!isHiddenCard(s) ? CARD_BY_ID[s.cardId]?.name : 'Face-down Card'}`,
+              card: s,
+            }
+          : null
+      )
+      .filter((x): x is NonNullable<typeof x> => x !== null),
+  ];
+
+  const [selectedTargetKey, setSelectedTargetKey] = useState<string>('');
+  const selectedField = allFieldCards.find((f) => `${f.ownerId}:${f.card.instanceId}` === selectedTargetKey) ?? allFieldCards[0];
+
+  return (
+    <aside className="parchment-sheet side-folio">
+      <div className="folio-tabs">
+        <button className={`folio-tab ${tab === 'log' ? 'active' : ''}`} onClick={() => setTab('log')}>
+          Chronicle
+        </button>
+        <button className={`folio-tab ${tab === 'elements' ? 'active' : ''}`} onClick={() => setTab('elements')}>
+          Elements
+        </button>
+        <button className={`folio-tab ${tab === 'override' ? 'active' : ''}`} onClick={() => setTab('override')}>
+          Table Override
+        </button>
+      </div>
+
+      {tab === 'log' && (
+        <>
+          {showDoodlePings && (
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {['🍄 Bold move', '👁️ Scry vibes', '🔥 Wu Xing math!', '💀 Abyss hungers'].map((d) => (
+                <button
+                  key={d}
+                  className="ink-btn ink-btn-ghost"
+                  style={{ fontSize: '0.78rem', padding: '2px 6px' }}
+                  onClick={() => sendPing(d)}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="log-list">
+            {[...viewState.log].reverse().map((entry) => (
+              <div key={entry.id} className={`log-item ${entry.kind}`}>
+                <span style={{ fontFamily: 'var(--font-display)', fontSize: '0.72rem', color: 'var(--ink-faded)', marginRight: 5 }}>
+                  T{entry.turn}
+                </span>
+                {entry.text}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {tab === 'elements' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {summonCard && summonBd ? (
+            <div
+              style={{
+                padding: '0.6rem',
+                background: 'rgba(255, 250, 238, 0.78)',
+                border: '1.5px solid var(--ink-iron)',
+                borderRadius: 4,
+                fontSize: '0.88rem',
+              }}
+            >
+              <strong style={{ fontFamily: 'var(--font-display)' }}>
+                {CARD_BY_ID[summonCard.cardId]?.name} — Live ATK Math
+              </strong>
+              <div style={{ marginTop: 4 }}>Base Attack: {summonBd.baseAttack}</div>
+              {summonBd.modifiers.length === 0 ? (
+                <div className="marginalia">No active elemental or passive modifiers.</div>
+              ) : (
+                <ul style={{ margin: '4px 0', paddingLeft: '1.1rem' }}>
+                  {summonBd.modifiers.map((m, i) => (
+                    <li key={i} style={{ color: m.delta >= 0 ? '#235834' : '#a6281c' }}>
+                      {m.delta >= 0 ? `+${m.delta}` : m.delta} — {m.label}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div style={{ borderTop: '1px solid var(--ink-hairline)', paddingTop: 4, fontWeight: 700 }}>
+                Total Effective Attack: {summonBd.finalAttack}
+              </div>
+            </div>
+          ) : (
+            <div className="marginalia">Summon a Spirit to inspect its live Five Elements breakdown.</div>
+          )}
+
+          <WuXingWheel compact />
+        </div>
+      )}
+
+      {tab === 'override' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', fontSize: '0.88rem' }}>
+          <div className="marginalia">
+            Wizard&apos;s Table Override: resolve any custom or house-ruled card effect manually. Every adjustment is inked into the shared Chronicle Log.
+          </div>
+
+          {/* Fortitude Tweaks */}
+          <div style={{ padding: '0.55rem', border: '1px solid var(--ink-hairline)', borderRadius: 4, background: 'rgba(255,250,238,0.6)' }}>
+            <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.8rem' }}>FORTITUDE</strong>
+            {[self, opp].filter(Boolean).map((p) => (
+              <div key={p.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 5 }}>
+                <span>
+                  {p.name}: <strong>{p.fortitude}</strong>
+                </span>
+                <div style={{ display: 'flex', gap: 3 }}>
+                  {[-5, -1, 1, 5].map((d) => (
+                    <button
+                      key={d}
+                      className="ink-btn ink-btn-ghost"
+                      style={{ padding: '1px 5px', fontSize: '0.76rem' }}
+                      onClick={() => dispatch({ type: 'OVERRIDE_ADJUST_FORTITUDE', targetPlayerId: p.id, delta: d })}
+                    >
+                      {d > 0 ? `+${d}` : d}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Deck Controls */}
+          <div style={{ padding: '0.55rem', border: '1px solid var(--ink-hairline)', borderRadius: 4, background: 'rgba(255,250,238,0.6)' }}>
+            <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.8rem' }}>YOUR DECK</strong>
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 5 }}>
+              <button
+                className="ink-btn"
+                style={{ padding: '3px 8px', fontSize: '0.78rem' }}
+                onClick={() => dispatch({ type: 'OVERRIDE_DRAW', targetPlayerId: selfId, count: 1 })}
+              >
+                +1 Draw
+              </button>
+              <button
+                className="ink-btn"
+                style={{ padding: '3px 8px', fontSize: '0.78rem' }}
+                onClick={() => dispatch({ type: 'OVERRIDE_MILL', targetPlayerId: selfId, count: 1 })}
+              >
+                Mill 1
+              </button>
+              <button
+                className="ink-btn"
+                style={{ padding: '3px 8px', fontSize: '0.78rem' }}
+                onClick={() => dispatch({ type: 'OVERRIDE_SHUFFLE_DECK', targetPlayerId: selfId })}
+              >
+                Shuffle
+              </button>
+            </div>
+          </div>
+
+          {/* Card Counters / Flip / Move */}
+          <div style={{ padding: '0.55rem', border: '1px solid var(--ink-hairline)', borderRadius: 4, background: 'rgba(255,250,238,0.6)' }}>
+            <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.8rem' }}>FIELD CARD CONTROLS</strong>
+            {allFieldCards.length === 0 ? (
+              <div className="marginalia" style={{ marginTop: 4 }}>No cards on field yet.</div>
+            ) : (
+              <>
+                <select
+                  className="ink-input"
+                  style={{ width: '100%', fontSize: '0.82rem', marginTop: 5 }}
+                  value={selectedField ? `${selectedField.ownerId}:${selectedField.card.instanceId}` : ''}
+                  onChange={(e) => setSelectedTargetKey(e.target.value)}
+                >
+                  {allFieldCards.map((f) => (
+                    <option key={`${f.ownerId}:${f.card.instanceId}`} value={`${f.ownerId}:${f.card.instanceId}`}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+                {selectedField && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                    <button
+                      className="ink-btn"
+                      style={{ padding: '2px 6px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_SET_COUNTER',
+                          ownerId: selectedField.ownerId,
+                          instanceId: selectedField.card.instanceId,
+                          counter: 'revenge',
+                          delta: 1,
+                        })
+                      }
+                    >
+                      +1 Revenge
+                    </button>
+                    <button
+                      className="ink-btn"
+                      style={{ padding: '2px 6px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_SET_COUNTER',
+                          ownerId: selectedField.ownerId,
+                          instanceId: selectedField.card.instanceId,
+                          counter: 'D',
+                          delta: 1,
+                        })
+                      }
+                    >
+                      +1 D Counter
+                    </button>
+                    <button
+                      className="ink-btn"
+                      style={{ padding: '2px 6px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_SET_COUNTER',
+                          ownerId: selectedField.ownerId,
+                          instanceId: selectedField.card.instanceId,
+                          counter: 'atkMod',
+                          delta: 1,
+                        })
+                      }
+                    >
+                      +1 ATK
+                    </button>
+                    <button
+                      className="ink-btn"
+                      style={{ padding: '2px 6px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_SET_COUNTER',
+                          ownerId: selectedField.ownerId,
+                          instanceId: selectedField.card.instanceId,
+                          counter: 'atkMod',
+                          delta: -1,
+                        })
+                      }
+                    >
+                      −1 ATK
+                    </button>
+                    <button
+                      className="ink-btn"
+                      style={{ padding: '2px 6px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_FLIP_CARD',
+                          ownerId: selectedField.ownerId,
+                          instanceId: selectedField.card.instanceId,
+                        })
+                      }
+                    >
+                      Flip
+                    </button>
+                    <button
+                      className="ink-btn"
+                      style={{ padding: '2px 6px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_MOVE_CARD',
+                          ownerId: selectedField.ownerId,
+                          instanceId: selectedField.card.instanceId,
+                          toZone: 'cemetery',
+                        })
+                      }
+                    >
+                      → Cemetery
+                    </button>
+                    <button
+                      className="ink-btn"
+                      style={{ padding: '2px 6px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_MOVE_CARD',
+                          ownerId: selectedField.ownerId,
+                          instanceId: selectedField.card.instanceId,
+                          toZone: 'abyss',
+                        })
+                      }
+                    >
+                      → Abyss
+                    </button>
+                    <button
+                      className="ink-btn"
+                      style={{ padding: '2px 6px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_MOVE_CARD',
+                          ownerId: selectedField.ownerId,
+                          instanceId: selectedField.card.instanceId,
+                          toZone: 'hand',
+                        })
+                      }
+                    >
+                      → Hand
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Scry Opponent Set Card */}
+          {opp && opp.ritualZones.some((s) => s !== null && !s.faceUp) && (
+            <div style={{ padding: '0.55rem', border: '1px solid var(--ink-hairline)', borderRadius: 4, background: 'rgba(255,250,238,0.6)' }}>
+              <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.8rem' }}>SCRY OPPONENT SET CARD</strong>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 5 }}>
+                {opp.ritualZones.map((s, idx) =>
+                  s && !s.faceUp ? (
+                    <button
+                      key={idx}
+                      className="ink-btn"
+                      style={{ padding: '2px 7px', fontSize: '0.76rem' }}
+                      onClick={() => dispatch({ type: 'OVERRIDE_SCRY_PEEK', targetPlayerId: oppId, slotIndex: idx })}
+                    >
+                      Peek R{idx + 1}
+                    </button>
+                  ) : null
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Freeform Marginalia Note */}
+          <div style={{ display: 'flex', gap: 4 }}>
+            <input
+              className="ink-input"
+              style={{ flex: 1, minWidth: 0, fontSize: '0.82rem' }}
+              placeholder="Write ruling note to Chronicle..."
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+            />
+            <button
+              className="ink-btn"
+              style={{ padding: '3px 8px', fontSize: '0.78rem' }}
+              disabled={!noteText.trim()}
+              onClick={() => {
+                dispatch({ type: 'OVERRIDE_NOTE', text: noteText.trim() });
+                setNoteText('');
+              }}
+            >
+              Ink
+            </button>
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+};

@@ -1,0 +1,214 @@
+import React from 'react';
+import { Settings, X } from 'lucide-react';
+import { useGameStore } from '../../store/gameStore';
+import { CardStyleToggle } from '../card/CardStyleToggle';
+import { WizardEyeDoodle, WizardMushroomDoodle } from '../ink/InkFilters';
+
+export const SettingsModal: React.FC = () => {
+  const {
+    settingsOpen,
+    setSettingsOpen,
+    settings,
+    updateSettings,
+    playerName,
+    setPlayerName,
+  } = useGameStore();
+
+  if (!settingsOpen) return null;
+
+  return (
+    <div
+      className="no-print"
+      onClick={() => setSettingsOpen(false)}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(18, 13, 9, 0.74)',
+        backdropFilter: 'blur(2px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '1rem',
+        zIndex: 1150,
+      }}
+    >
+      <div
+        className="parchment-sheet"
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          maxWidth: 520,
+          width: '100%',
+          maxHeight: '90vh',
+          overflowY: 'auto',
+          padding: '1.4rem',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '1.1rem',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderBottom: '2px solid var(--ink-black)',
+            paddingBottom: '0.6rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Settings size={19} />
+            <h2 style={{ fontSize: '1.45rem' }}>Settings &amp; Flavor</h2>
+          </div>
+          <button
+            className="ink-btn ink-btn-ghost"
+            style={{ padding: '0.25rem 0.5rem' }}
+            onClick={() => setSettingsOpen(false)}
+            aria-label="Close settings"
+          >
+            <X size={17} />
+          </button>
+        </div>
+
+        {/* Duelist Profile */}
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.85rem' }}>
+            DUELIST NAME
+          </strong>
+          <input
+            className="ink-input"
+            value={playerName}
+            onChange={(e) => setPlayerName(e.target.value)}
+            placeholder="Wandering Hermit"
+            maxLength={28}
+          />
+        </label>
+
+        {/* Card Visual Style */}
+        <div
+          style={{
+            padding: '0.8rem',
+            background: 'rgba(255, 250, 238, 0.72)',
+            border: '1.5px solid var(--ink-iron)',
+            borderRadius: 4,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.85rem' }}>
+            CARD DESIGN LAYOUT
+          </strong>
+          <CardStyleToggle />
+          <span style={{ fontSize: '0.86rem', color: 'var(--ink-sepia)' }}>
+            Choose between the <strong>Official (Triangle)</strong> prototype layout or the{' '}
+            <strong>Grimoire (Engraved)</strong> layout.
+          </span>
+        </div>
+
+        {/* Woods Wizard Flavor & Visual Touches */}
+        <div
+          style={{
+            padding: '0.85rem',
+            background: 'rgba(255, 250, 238, 0.72)',
+            border: '1.5px dashed var(--ink-sepia)',
+            borderRadius: 4,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.7rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.85rem' }}>
+              WOODS WIZARD FLAVOR &amp; EFFECTS
+            </strong>
+            {settings.showWizardFlavor && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <WizardMushroomDoodle size={28} />
+                <WizardEyeDoodle size={30} />
+              </div>
+            )}
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontSize: '0.94rem' }}>
+            <input
+              type="checkbox"
+              checked={settings.showWizardFlavor}
+              onChange={(e) => updateSettings({ showWizardFlavor: e.target.checked })}
+              style={{ marginTop: 4 }}
+            />
+            <span>
+              <strong>Hermit Marginalia &amp; Ink Doodles</strong>
+              <div style={{ fontSize: '0.84rem', color: 'var(--ink-sepia)' }}>
+                Hand-scrawled wizard notes, mushroom/eye sketches, and tea-ring stains in the margins.
+              </div>
+            </span>
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontSize: '0.94rem' }}>
+            <input
+              type="checkbox"
+              checked={settings.showDoodlePings}
+              onChange={(e) => updateSettings({ showDoodlePings: e.target.checked })}
+              style={{ marginTop: 4 }}
+            />
+            <span>
+              <strong>Duel Doodle Pings</strong>
+              <div style={{ fontSize: '0.84rem', color: 'var(--ink-sepia)' }}>
+                Quick-scribble reaction buttons in the Chronicle panel (🍄 Bold move, 👁️ Scry vibes, etc.).
+              </div>
+            </span>
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontSize: '0.94rem' }}>
+            <input
+              type="checkbox"
+              checked={settings.enablePrismGlaze}
+              onChange={(e) => updateSettings({ enablePrismGlaze: e.target.checked })}
+              style={{ marginTop: 4 }}
+            />
+            <span>
+              <strong>Iridescent Ink Glaze (Lv.4–5 Cards)</strong>
+              <div style={{ fontSize: '0.84rem', color: 'var(--ink-sepia)' }}>
+                Subtle prism-ink sheen on high-level cards.
+              </div>
+            </span>
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontSize: '0.94rem' }}>
+            <input
+              type="checkbox"
+              checked={settings.enableCardTilt}
+              onChange={(e) => updateSettings({ enableCardTilt: e.target.checked })}
+              style={{ marginTop: 4 }}
+            />
+            <span>
+              <strong>3D Card Hover Tilt</strong>
+              <div style={{ fontSize: '0.84rem', color: 'var(--ink-sepia)' }}>
+                Gentle physical cardstock tilt when hovering over cards.
+              </div>
+            </span>
+          </label>
+
+          {settings.showWizardFlavor && (
+            <div
+              className="marginalia"
+              style={{
+                borderTop: '1px dotted var(--ink-hairline)',
+                paddingTop: 6,
+                fontSize: '0.98rem',
+              }}
+            >
+              &ldquo;Sit down on that stump. We&apos;re playing before the moss eats the pentagram.&rdquo;
+            </div>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button className="ink-btn ink-btn-primary" onClick={() => setSettingsOpen(false)}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

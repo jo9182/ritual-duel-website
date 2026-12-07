@@ -1,0 +1,501 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowLeft, Copy, Download, Hammer, Plus, Printer, RotateCcw, Trash2, Upload } from 'lucide-react';
+import {
+  ALL_CARDS,
+  CARD_BY_ID,
+  decodeDeckCode,
+  encodeDeckCode,
+  expandDeckToCardIds,
+  maxCopiesForLevel,
+  validateDeck,
+} from '../data/cardLoader';
+import { CORE_ELEMENTS, ELEMENT_META } from '../engine/elements';
+import { useGameStore } from '../store/gameStore';
+import { CardType, DeckList, Element } from '../types/card';
+import { RitualCard } from '../components/card/RitualCard';
+import { CardStyleToggle } from '../components/card/CardStyleToggle';
+import { PrintSheetModal } from '../components/card/PrintSheetView';
+
+export const DeckBuilder: React.FC = () => {
+  const {
+    decks,
+    customCards,
+    selectedDeckId,
+    setSelectedDeckId,
+    saveDeck,
+    deleteDeck,
+    resetPresetDecks,
+    setRoute,
+    openInForge,
+    setInspectedCardId,
+    pushToast,
+  } = useGameStore();
+
+  const activeDeck = decks.find((d) => d.id === selectedDeckId) ?? decks[0];
+  const [deckName, setDeckName] = useState(activeDeck.name);
+  const [cardsMap, setCardsMap] = useState<Record<string, number>>({ ...activeDeck.cards });
+
+  const [search, setSearch] = useState('');
+  const [elFilter, setElFilter] = useState<Element | 'all'>('all');
+  const [typeFilter, setTypeFilter] = useState<CardType | 'all'>('all');
+  const [lvFilter, setLvFilter] = useState<number | 'all'>('all');
+  const [showSupplements, setShowSupplements] = useState(true);
+  const [relaxedRules, setRelaxedRules] = useState(false);
+  const [importCode, setImportCode] = useState('');
+  const [showPrint, setShowPrint] = useState(false);
+
+  const selectDeck = (deck: DeckList) => {
+    setSelectedDeckId(deck.id);
+    setDeckName(deck.name);
+    setCardsMap({ ...deck.cards });
+  };
+
+  const validation = useMemo(
+    () => validateDeck(cardsMap, { relaxed: relaxedRules }),
+    [cardsMap, relaxedRules]
+  );
+
+  const filteredCards = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return ALL_CARDS.filter((c) => {
+      if (!showSupplements && c.isPlaytestSupplement) return false;
+      if (elFilter !== 'all' && c.element !== elFilter) return false;
+      if (typeFilter !== 'all' && c.type !== typeFilter) return false;
+      if (lvFilter !== 'all' && c.level !== lvFilter) return false;
+      if (q) {
+        const hay = `${c.name} ${c.effectText} ${c.lore.join(' ')} ${c.keywords.map((k) => k.id).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [search, elFilter, typeFilter, lvFilter, showSupplements, customCards]);
+
+  const adjustQty = (cardId: string, delta: number) => {
+    const def = CARD_BY_ID[cardId];
+    if (!def) return;
+    setCardsMap((prev) => {
+      const cur = prev[cardId] ?? 0;
+      const limit = relaxedRules ? 10 : maxCopiesForLevel(def.level);
+      const next = Math.max(0, Math.min(limit, cur + delta));
+      const copy = { ...prev };
+      if (next === 0) delete copy[cardId];
+      else copy[cardId] = next;
+      return copy;
+    });
+  };
+
+  const handleSave = () => {
+    saveDeck({
+      id: activeDeck.id,
+      name: deckName.trim() || 'Untitled Grimoire',
+      cards: cardsMap,
+      updatedAt: Date.now(),
+    });
+    pushToast(`Saved deck "${deckName.trim() || 'Untitled Grimoire'}"!`);
+  };
+
+  const handleNewDeck = () => {
+    const fresh: DeckList = {
+      id: `deck-${Date.now()}`,
+      name: `New Grimoire ${decks.length + 1}`,
+      cards: {},
+      updatedAt: Date.now(),
+    };
+    saveDeck(fresh);
+    selectDeck(fresh);
+  };
+
+  const handleCopyCode = async () => {
+    const code = encodeDeckCode({ name: deckName, cards: cardsMap });
+    try {
+      await navigator.clipboard.writeText(code);
+      pushToast('Copied shareable Deck Code (RD1-...)!');
+    } catch {
+      pushToast(code);
+    }
+  };
+
+  const handleImportCode = () => {
+    const decoded = decodeDeckCode(importCode);
+    if (!decoded) {
+      pushToast('Invalid deck code (must start with RD1-).', 'error');
+      return;
+    }
+    const fresh: DeckList = {
+      id: `deck-${Date.now()}`,
+      name: decoded.name,
+      cards: decoded.cards,
+      updatedAt: Date.now(),
+    };
+    saveDeck(fresh);
+    selectDeck(fresh);
+    setImportCode('');
+    pushToast(`Imported deck "${decoded.name}"!`);
+  };
+
+  const deckEntries = Object.entries(cardsMap)
+    .filter(([, q]) => q > 0)
+    .map(([id, qty]) => ({ card: CARD_BY_ID[id], qty }))
+    .filter((e) => Boolean(e.card))
+    .sort((a, b) => a.card.level - b.card.level || a.card.name.localeCompare(b.card.name));
+
+  return (
+    <div style={{ minHeight: '100vh', padding: '1rem', display: 'flex', justifyContent: 'center' }}>
+      <div className="parchment-sheet" style={{ maxWidth: 1380, width: '100%', padding: '1.25rem' }}>
+        {/* Top Bar */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            borderBottom: '2px solid var(--ink-black)',
+            paddingBottom: '0.75rem',
+            marginBottom: '1rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <button className="ink-btn ink-btn-ghost" onClick={() => setRoute('home')}>
+              <ArrowLeft size={16} /> Back
+            </button>
+            <h1 style={{ fontSize: '1.75rem' }}>Grimoire &amp; Deck Builder</h1>
+            <span className="marginalia">
+              Lv.1 → 5 copies · Lv.2 → 4 · Lv.3 → 3 · Lv.4 → 2 · Lv.5 → 1 (Spirits, Magic &amp; Traps)
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <CardStyleToggle compact />
+            <button className="ink-btn ink-btn-primary" onClick={() => openInForge(null)}>
+              <Hammer size={15} /> Card Forge ({customCards.length} Custom)
+            </button>
+            <button className="ink-btn" onClick={() => setShowPrint(true)} disabled={validation.totalCards === 0}>
+              <Printer size={15} /> Print-and-Play ({validation.totalCards})
+            </button>
+            <button className="ink-btn ink-btn-ghost" onClick={resetPresetDecks} title="Restore starter decks">
+              <RotateCcw size={15} /> Reset Presets
+            </button>
+          </div>
+        </div>
+
+        {/* Main 2-column responsive layout */}
+        <div className="deck-builder-grid">
+          {/* Left: Filterable High-Res Card Gallery */}
+          <div>
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.5rem',
+                padding: '0.7rem',
+                background: 'rgba(255, 250, 238, 0.72)',
+                border: '1.5px solid var(--ink-iron)',
+                borderRadius: 4,
+                marginBottom: '1rem',
+                alignItems: 'center',
+              }}
+            >
+              <input
+                className="ink-input"
+                style={{ flex: '1 1 200px' }}
+                placeholder="Search name, keyword, lore, quote..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+
+              <select
+                className="ink-input"
+                value={elFilter}
+                onChange={(e) => setElFilter(e.target.value as Element | 'all')}
+              >
+                <option value="all">All Elements</option>
+                {CORE_ELEMENTS.map((el) => (
+                  <option key={el} value={el}>
+                    {ELEMENT_META[el].label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="ink-input"
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value as CardType | 'all')}
+              >
+                <option value="all">All Types</option>
+                <option value="spirit">Spirits</option>
+                <option value="magic">Magic</option>
+                <option value="trap">Traps</option>
+              </select>
+
+              <select
+                className="ink-input"
+                value={lvFilter}
+                onChange={(e) => setLvFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+              >
+                <option value="all">All Levels</option>
+                {[1, 2, 3, 4, 5].map((lv) => (
+                  <option key={lv} value={lv}>
+                    Lv.{lv} (max {maxCopiesForLevel(lv)})
+                  </option>
+                ))}
+              </select>
+
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.9rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={showSupplements}
+                  onChange={(e) => setShowSupplements(e.target.checked)}
+                />
+                Playtest Magic/Traps
+              </label>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(215px, 1fr))',
+                gap: '1rem',
+                justifyItems: 'center',
+              }}
+            >
+              {filteredCards.map((card) => {
+                const qty = cardsMap[card.id] ?? 0;
+                const max = maxCopiesForLevel(card.level);
+                return (
+                  <div
+                    key={card.id}
+                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}
+                  >
+                    <RitualCard
+                      card={card}
+                      scale="gallery"
+                      onClick={() => setInspectedCardId(card.id)}
+                      onInspect={setInspectedCardId}
+                    />
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        background: 'rgba(255, 250, 238, 0.85)',
+                        border: '1.5px solid var(--ink-iron)',
+                        borderRadius: 4,
+                        padding: '2px 8px',
+                      }}
+                    >
+                      <button
+                        className="ink-btn ink-btn-ghost"
+                        style={{ padding: '1px 8px' }}
+                        onClick={() => adjustQty(card.id, -1)}
+                        disabled={qty <= 0}
+                      >
+                        −
+                      </button>
+                      <span style={{ fontFamily: 'var(--font-display)', minWidth: 42, textAlign: 'center' }}>
+                        {qty} / {relaxedRules ? '∞' : max}
+                      </span>
+                      <button
+                        className="ink-btn ink-btn-ghost"
+                        style={{ padding: '1px 8px' }}
+                        onClick={() => adjustQty(card.id, 1)}
+                        disabled={!relaxedRules && qty >= max}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right: Active Deck Folio */}
+          <div
+            style={{
+              position: 'sticky',
+              top: 12,
+              padding: '1rem',
+              background: 'rgba(255, 250, 238, 0.85)',
+              border: '2px solid var(--ink-black)',
+              borderRadius: 4,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.75rem',
+            }}
+          >
+            <div style={{ display: 'flex', gap: 6 }}>
+              <select
+                className="ink-input"
+                style={{ flex: 1, minWidth: 0 }}
+                value={activeDeck.id}
+                onChange={(e) => {
+                  const found = decks.find((d) => d.id === e.target.value);
+                  if (found) selectDeck(found);
+                }}
+              >
+                {decks.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+              <button className="ink-btn" onClick={handleNewDeck} title="Create new deck" style={{ padding: '0.4rem 0.6rem' }}>
+                <Plus size={16} />
+              </button>
+              <button
+                className="ink-btn"
+                onClick={() => deleteDeck(activeDeck.id)}
+                disabled={decks.length <= 1}
+                title="Delete deck"
+                style={{ padding: '0.4rem 0.6rem' }}
+              >
+                <Trash2 size={16} />
+              </button>
+            </div>
+
+            <input
+              className="ink-input"
+              value={deckName}
+              onChange={(e) => setDeckName(e.target.value)}
+              placeholder="Deck Name"
+            />
+
+            {/* Validation Status */}
+            <div
+              style={{
+                padding: '0.5rem 0.65rem',
+                borderRadius: 4,
+                border: `1.5px solid ${validation.valid ? 'var(--herb-green)' : 'var(--wax-crimson)'}`,
+                background: validation.valid ? 'rgba(35, 88, 52, 0.08)' : 'rgba(166, 40, 28, 0.08)',
+                fontSize: '0.88rem',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--font-display)' }}>
+                <span>TOTAL CARDS: {validation.totalCards}</span>
+                <span>{validation.valid ? '✓ LEGAL' : '✕ NEEDS FIXES'}</span>
+              </div>
+              {validation.errors.map((err, i) => (
+                <div key={i} style={{ color: 'var(--wax-crimson)', marginTop: 2 }}>
+                  • {err}
+                </div>
+              ))}
+              {validation.warnings.map((w, i) => (
+                <div key={i} style={{ color: 'var(--ink-sepia)', marginTop: 2 }}>
+                  • {w}
+                </div>
+              ))}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={relaxedRules}
+                  onChange={(e) => setRelaxedRules(e.target.checked)}
+                />
+                Relaxed Playtest Rules
+              </label>
+            </div>
+
+            {/* Card List */}
+            <div style={{ maxHeight: 330, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {deckEntries.length === 0 ? (
+                <div className="marginalia" style={{ padding: '1rem 0', textAlign: 'center' }}>
+                  Empty grimoire — click + beneath cards to add them.
+                </div>
+              ) : (
+                deckEntries.map(({ card, qty }) => (
+                  <div
+                    key={card.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 6,
+                      padding: '4px 6px',
+                      borderBottom: '1px dotted var(--ink-hairline)',
+                      fontSize: '0.92rem',
+                    }}
+                  >
+                    <span
+                      style={{
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        minWidth: 0,
+                        flex: 1,
+                      }}
+                      onClick={() => setInspectedCardId(card.id)}
+                    >
+                      <span
+                        style={{
+                          width: 9,
+                          height: 9,
+                          borderRadius: '50%',
+                          background: ELEMENT_META[card.element].color,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span style={{ fontFamily: 'var(--font-display)', fontSize: '0.78rem', color: 'var(--ink-sepia)' }}>
+                        L{card.level}
+                      </span>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {card.name}
+                      </span>
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <button
+                        className="ink-btn ink-btn-ghost"
+                        style={{ padding: '0 5px', fontSize: '0.8rem' }}
+                        onClick={() => adjustQty(card.id, -1)}
+                      >
+                        −
+                      </button>
+                      <strong style={{ minWidth: 16, textAlign: 'center' }}>{qty}</strong>
+                      <button
+                        className="ink-btn ink-btn-ghost"
+                        style={{ padding: '0 5px', fontSize: '0.8rem' }}
+                        onClick={() => adjustQty(card.id, 1)}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <button className="ink-btn ink-btn-primary" style={{ flex: 1 }} onClick={handleSave}>
+                <Download size={15} /> Save Deck
+              </button>
+              <button className="ink-btn" onClick={handleCopyCode} title="Copy shareable deck code">
+                <Copy size={15} /> Share
+              </button>
+            </div>
+
+            <div style={{ borderTop: '1px dashed var(--ink-hairline)', paddingTop: '0.6rem', display: 'flex', gap: 5 }}>
+              <input
+                className="ink-input"
+                style={{ flex: 1, minWidth: 0, fontSize: '0.85rem' }}
+                placeholder="Paste RD1-... deck code"
+                value={importCode}
+                onChange={(e) => setImportCode(e.target.value)}
+              />
+              <button className="ink-btn" style={{ padding: '0.35rem 0.65rem' }} onClick={handleImportCode}>
+                <Upload size={14} />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {showPrint && (
+        <PrintSheetModal
+          deckName={deckName}
+          cardIds={expandDeckToCardIds(cardsMap)}
+          onClose={() => setShowPrint(false)}
+        />
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,1350 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowRight, Dices, Eye, Flag, LogOut, RefreshCw, Scissors, Settings, Shield, Swords, X } from 'lucide-react';
+import { CARD_BY_ID } from '../../data/cardLoader';
+import { cardHasLore, getKeywordValue } from '../../engine/elements';
+import {
+  computeSpiritAttackBreakdown,
+  getActivePlayerId,
+  getAvailableBlockers,
+  getEffectiveCardLevel,
+  getEffectiveElement,
+  getLegalAttackTargets,
+  getRitualLevel,
+  isCombatUnlocked,
+  isFatigued,
+} from '../../engine/queries';
+import { CombatTargetRef, GamePhase, isHiddenCard } from '../../engine/state';
+import { useGameStore } from '../../store/gameStore';
+import { CardBack, RitualCard } from '../card/RitualCard';
+import { PentagramField } from './PentagramField';
+import { TableOverrideDrawer } from './TableOverrideDrawer';
+import './DuelTable.css';
+
+const PHASES: GamePhase[] = ['DRAW', 'RESTORATION', 'LAY', 'COMBAT', 'END'];
+
+export const DuelTable: React.FC = () => {
+  const {
+    viewState,
+    mode,
+    cpuThinking,
+    roomCode,
+    localViewerId,
+    switchHotseatSeat,
+    dispatchGameAction,
+    sendMarginaliaPing,
+    setInspectedCardId,
+    setSettingsOpen,
+    leaveMatch,
+  } = useGameStore();
+
+  const [selectedHandId, setSelectedHandId] = useState<string | null>(null);
+  const [pendingHandIntent, setPendingHandIntent] = useState<'set' | 'play-ritual' | null>(null);
+  const [selectedRitualSlot, setSelectedRitualSlot] = useState<number | null>(null);
+  const [selectedSummon, setSelectedSummon] = useState(false);
+  const [dissipationSelection, setDissipationSelection] = useState<CombatTargetRef[]>([]);
+  const [cutIndex, setCutIndex] = useState(12);
+  const [openPile, setOpenPile] = useState<{ ownerId: string; pile: 'cemetery' | 'abyss' | 'deck' } | null>(null);
+  const [xibalbaDmg, setXibalbaDmg] = useState(2);
+  const [oppPentagramMode, setOppPentagramMode] = useState(true);
+
+  if (!viewState) return null;
+
+  const selfId = viewState.viewerId;
+  const oppId = viewState.turnOrder.find((id) => id !== selfId) ?? selfId;
+  const self = viewState.players[selfId];
+  const opp = viewState.players[oppId];
+
+  const activePlayerId = getActivePlayerId(viewState);
+  const isMyTurn = activePlayerId === selfId;
+  const selfRitualLevel = getRitualLevel(self);
+  const oppRitualLevel = getRitualLevel(opp);
+
+  const selectedHandCard = useMemo(
+    () => self.hand.find((c) => c.instanceId === selectedHandId && !isHiddenCard(c)),
+    [self.hand, selectedHandId]
+  );
+  const selectedHandDef =
+    selectedHandCard && !isHiddenCard(selectedHandCard) ? CARD_BY_ID[selectedHandCard.cardId] : null;
+
+  const legalAttackTargets = useMemo(() => {
+    if (!isMyTurn || viewState.phase !== 'COMBAT' || viewState.pendingCombat) return [];
+    return getLegalAttackTargets(viewState, selfId);
+  }, [viewState, selfId, isMyTurn]);
+
+  const selfSummonDef =
+    self.summonZone && !isHiddenCard(self.summonZone) ? CARD_BY_ID[self.summonZone.cardId] : null;
+  const dissipationMax =
+    selfSummonDef && typeof getKeywordValue(selfSummonDef, 'Dissipation') === 'number'
+      ? (getKeywordValue(selfSummonDef, 'Dissipation') as number)
+      : 1;
+
+  const awaitingMyBlock = viewState.pendingCombat?.awaitingBlockDecisionFrom === selfId;
+  const myBlockers = useMemo(() => {
+    if (!awaitingMyBlock || !viewState.pendingCombat) return [];
+    return getAvailableBlockers(viewState, viewState.pendingCombat.attackerPlayerId, viewState.pendingCombat.targets);
+  }, [awaitingMyBlock, viewState]);
+
+  const clearSelection = () => {
+    setSelectedHandId(null);
+    setPendingHandIntent(null);
+    setSelectedRitualSlot(null);
+    setSelectedSummon(false);
+  };
+
+  const handleClickOwnRitualSlot = (slotIdx: number) => {
+    const slot = self.ritualZones[slotIdx];
+    if (pendingHandIntent && selectedHandId && slot === null) {
+      dispatchGameAction({
+        type: pendingHandIntent === 'set' ? 'SET_IN_RITUAL' : 'PLAY_TO_RITUAL',
+        handInstanceId: selectedHandId,
+        slotIndex: slotIdx,
+      });
+      clearSelection();
+      return;
+    }
+    if (selectedSummon && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed) {
+      dispatchGameAction({ type: 'SHIFT_CARD', ritualSlotIndex: slotIdx });
+      clearSelection();
+      return;
+    }
+    setSelectedHandId(null);
+    setPendingHandIntent(null);
+    setSelectedSummon(false);
+    setSelectedRitualSlot(slotIdx === selectedRitualSlot ? null : slotIdx);
+  };
+
+  const handleClickOwnSummon = () => {
+    if (selectedHandId && selectedHandDef?.type === 'spirit' && self.summonZone === null && isMyTurn && viewState.phase === 'LAY') {
+      dispatchGameAction({ type: 'SUMMON_FROM_HAND', handInstanceId: selectedHandId });
+      clearSelection();
+      return;
+    }
+    if (selectedRitualSlot !== null && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed) {
+      dispatchGameAction({ type: 'SHIFT_CARD', ritualSlotIndex: selectedRitualSlot });
+      clearSelection();
+      return;
+    }
+    setSelectedHandId(null);
+    setPendingHandIntent(null);
+    setSelectedRitualSlot(null);
+    setSelectedSummon((s) => !s);
+  };
+
+  const handleClickOwnLand = () => {
+    if (selectedHandId && selectedHandDef && cardHasLore(selectedHandDef, 'Land') && isMyTurn && viewState.phase === 'LAY') {
+      dispatchGameAction({ type: 'PLAY_LAND', handInstanceId: selectedHandId });
+      clearSelection();
+    } else if (self.landZone && !isHiddenCard(self.landZone)) {
+      setInspectedCardId(self.landZone.cardId);
+    }
+  };
+
+  const handleClickOpponentTarget = (ref: CombatTargetRef) => {
+    const isLegal = legalAttackTargets.some((t) => t.instanceId === ref.instanceId);
+    if (!isLegal) {
+      // Otherwise inspect if face-up
+      const targetCard =
+        ref.zone === 'summon'
+          ? opp.summonZone
+          : ref.zone === 'land'
+            ? opp.landZone
+            : ref.slotIndex !== undefined
+              ? opp.ritualZones[ref.slotIndex]
+              : null;
+      if (targetCard && !isHiddenCard(targetCard)) setInspectedCardId(targetCard.cardId);
+      return;
+    }
+
+    if (dissipationMax > 1 && ref.zone === 'ritual') {
+      setDissipationSelection((prev) => {
+        const exists = prev.some((p) => p.instanceId === ref.instanceId);
+        if (exists) return prev.filter((p) => p.instanceId !== ref.instanceId);
+        if (prev.length >= dissipationMax) return [...prev.slice(1), ref];
+        return [...prev, ref];
+      });
+      return;
+    }
+
+    dispatchGameAction({ type: 'DECLARE_ATTACK', targets: [ref] });
+    setDissipationSelection([]);
+  };
+
+  const selectedRitualCard =
+    selectedRitualSlot !== null ? self.ritualZones[selectedRitualSlot] : null;
+  const selectedRitualDef =
+    selectedRitualCard && !isHiddenCard(selectedRitualCard) ? CARD_BY_ID[selectedRitualCard.cardId] : null;
+
+  const activeFieldCardForAbility =
+    selectedSummon && self.summonZone && !isHiddenCard(self.summonZone)
+      ? { zone: 'summon' as const, card: self.summonZone, def: CARD_BY_ID[self.summonZone.cardId] }
+      : selectedRitualSlot !== null && selectedRitualCard && !isHiddenCard(selectedRitualCard) && selectedRitualCard.faceUp
+        ? { zone: 'ritual' as const, slotIndex: selectedRitualSlot, card: selectedRitualCard, def: selectedRitualDef! }
+        : null;
+
+  const ABILITY_IDS = new Set([
+    'ast-spn-the-deep-one-bishop',
+    'bessel-the-home-defender',
+    'deep-one-harbinger',
+    'our-lady-of-the-crimson-night',
+    'avatar-of-xibalba',
+  ]);
+
+  const canAdvance =
+    isMyTurn &&
+    !viewState.pendingCombat &&
+    !viewState.pendingEffect &&
+    PHASES.includes(viewState.phase);
+
+  const canDrawFromDeck =
+    isMyTurn &&
+    viewState.phase === 'DRAW' &&
+    !viewState.pendingCombat &&
+    !viewState.pendingEffect;
+
+  const advanceLabel = () => {
+    if (viewState.phase === 'DRAW') return 'Draw & Restore to Lay';
+    if (viewState.phase === 'LAY') {
+      return isCombatUnlocked(viewState) ? 'Enter Combat Phase' : 'End Turn (Combat locked Turn 1)';
+    }
+    if (viewState.phase === 'COMBAT') return 'End Phase (Abyss Check)';
+    return 'Next Phase';
+  };
+
+  return (
+    <div className="duel-shell">
+      {/* Top Bar */}
+      <header className="parchment-sheet duel-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <button className="ink-btn ink-btn-ghost" style={{ padding: '0.3rem 0.65rem' }} onClick={leaveMatch}>
+            <LogOut size={15} /> Leave
+          </button>
+          <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.15rem' }}>RITUAL DUEL</strong>
+          <span className="marginalia">
+            Turn {viewState.turnNumber} · {mode.startsWith('online') ? `Room ${roomCode}` : mode.toUpperCase()}
+          </span>
+        </div>
+
+        {/* Wax-seal Phase Rail */}
+        <div className="phase-rail">
+          {PHASES.map((p) => (
+            <span key={p} className={`phase-stamp ${viewState.phase === p ? 'active' : ''}`}>
+              {p}
+            </span>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+          <button
+            className="ink-btn ink-btn-ghost"
+            style={{ padding: '0.3rem 0.55rem' }}
+            title="Settings & Card Style"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings size={15} />
+          </button>
+          {(mode === 'hotseat' || mode === 'solo') && (
+            <button
+              className="ink-btn"
+              style={{ padding: '0.32rem 0.7rem', fontSize: '0.84rem' }}
+              onClick={() => {
+                clearSelection();
+                switchHotseatSeat(oppId);
+              }}
+              title="Switch perspective to the other duelist"
+            >
+              <RefreshCw size={14} /> View as {opp.name}
+            </button>
+          )}
+
+          {canAdvance && (
+            <button
+              className="ink-btn ink-btn-crimson"
+              style={{ padding: '0.36rem 0.85rem', fontSize: '0.88rem' }}
+              onClick={() => {
+                clearSelection();
+                setDissipationSelection([]);
+                dispatchGameAction({ type: 'ADVANCE_PHASE' });
+              }}
+            >
+              {advanceLabel()} <ArrowRight size={15} />
+            </button>
+          )}
+
+          {viewState.phase !== 'GAME_OVER' && (
+            <button
+              className="ink-btn ink-btn-ghost"
+              style={{ padding: '0.3rem 0.55rem' }}
+              title="Concede Duel"
+              onClick={() => dispatchGameAction({ type: 'FORFEIT' })}
+            >
+              <Flag size={14} />
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Main Grid: Playmat + Side Folio */}
+      <div className="duel-main-grid">
+        <main className="parchment-sheet playmat-arena">
+          {/* Waiting on Opponent Effect Resolution Banner */}
+          {viewState.pendingEffect && viewState.pendingEffect.playerId !== selfId && (
+            <div className="context-action-bar" style={{ background: '#f5efe0' }}>
+              <span>
+                <strong>⚡ Effect Triggered:</strong> {viewState.players[viewState.pendingEffect.playerId]?.name} is resolving{' '}
+                <strong>{viewState.pendingEffect.sourceCardName}</strong>...
+              </span>
+              {(mode === 'hotseat' || mode === 'solo') && (
+                <button
+                  className="ink-btn ink-btn-primary"
+                  onClick={() => switchHotseatSeat(viewState.pendingEffect!.playerId)}
+                >
+                  Switch to {viewState.players[viewState.pendingEffect.playerId]?.name} to Choose
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Blocker Decision Banner */}
+          {awaitingMyBlock && (
+            <div className="context-action-bar" style={{ background: '#fceee8' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Shield size={18} color="var(--wax-crimson)" />
+                <strong>Opponent is attacking! Redirect the attack with a Blocker?</strong>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {myBlockers.map((b) => (
+                  <button
+                    key={b.instanceId}
+                    className="ink-btn ink-btn-crimson"
+                    onClick={() =>
+                      dispatchGameAction({
+                        type: 'BLOCK_DECISION',
+                        acceptBlock: true,
+                        blockerInstanceId: b.instanceId,
+                      })
+                    }
+                  >
+                    Block with {CARD_BY_ID[b.cardId]?.name}
+                  </button>
+                ))}
+                <button
+                  className="ink-btn"
+                  onClick={() => dispatchGameAction({ type: 'BLOCK_DECISION', acceptBlock: false })}
+                >
+                  Decline Block
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Opponent's Board Strip */}
+          <section className="opponent-board-strip">
+            <div className="player-hud-row">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.08rem' }}>
+                  {opp.name} {activePlayerId === oppId ? '★ ACTIVE' : ''}
+                </strong>
+                {mode === 'cpu' && cpuThinking && (
+                  <span
+                    className="marginalia"
+                    style={{
+                      padding: '1px 8px',
+                      border: '1px dashed var(--wax-crimson)',
+                      borderRadius: 3,
+                      background: 'rgba(255, 250, 238, 0.85)',
+                      color: 'var(--wax-crimson)',
+                      fontSize: '0.92rem',
+                    }}
+                  >
+                    pondering the pentagram...
+                  </span>
+                )}
+                <span className="fortitude-badge">♥ {opp.fortitude} Fortitude</span>
+                <span className="ritual-lv-badge">Ritual Lv. {oppRitualLevel}</span>
+                <span className="marginalia">
+                  Hand: {opp.hand.length} · Deck: {opp.deckCount}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  className="ink-btn ink-btn-ghost"
+                  style={{ padding: '2px 8px', fontSize: '0.8rem' }}
+                  onClick={() => setOppPentagramMode((v) => !v)}
+                >
+                  {oppPentagramMode ? 'Compact Row' : 'Pentagram View'}
+                </button>
+                <button
+                  className="ink-btn ink-btn-ghost"
+                  style={{ padding: '2px 8px', fontSize: '0.8rem' }}
+                  onClick={() => setOpenPile({ ownerId: oppId, pile: 'cemetery' })}
+                >
+                  Cemetery ({opp.cemetery.length})
+                </button>
+                <button
+                  className="ink-btn ink-btn-ghost"
+                  style={{ padding: '2px 8px', fontSize: '0.8rem' }}
+                  onClick={() => setOpenPile({ ownerId: oppId, pile: 'abyss' })}
+                >
+                  Abyss ({opp.abyss.length})
+                </button>
+              </div>
+            </div>
+
+            {/* Opponent Zones: Mirrored Pentagram or Compact Strip */}
+            {oppPentagramMode ? (
+              <div className="pentagram-stage opp-pentagram">
+                <svg className="pentagram-svg-bg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                  <circle cx="50" cy="50" r="43" fill="rgba(160,113,36,0.03)" stroke="rgba(43,35,27,0.42)" strokeWidth="0.6" />
+                  <polygon
+                    points="50,85 27,17 85,61 15,61 73,17"
+                    fill="rgba(143,35,27,0.035)"
+                    stroke="rgba(43,35,27,0.58)"
+                    strokeWidth="0.85"
+                    strokeLinejoin="round"
+                  />
+                  <polygon
+                    points="50,85 15,61 27,17 73,17 85,61"
+                    fill="none"
+                    stroke="rgba(43,35,27,0.24)"
+                    strokeWidth="0.45"
+                  />
+                </svg>
+
+                {/* Opponent Land in upper-right corner */}
+                {opp.landZone && !isHiddenCard(opp.landZone) && (
+                  <div className="pentagram-node" style={{ left: '94%', top: '18%' }}>
+                    <RitualCard
+                      card={CARD_BY_ID[opp.landZone.cardId]}
+                      scale="board"
+                      instance={opp.landZone}
+                      targetable={legalAttackTargets.some((t) => t.instanceId === opp.landZone?.instanceId)}
+                      onClick={() =>
+                        handleClickOpponentTarget({
+                          playerId: oppId,
+                          zone: 'land',
+                          instanceId: opp.landZone!.instanceId,
+                        })
+                      }
+                      onInspect={setInspectedCardId}
+                    />
+                  </div>
+                )}
+
+                {/* Opponent Center Summon Zone */}
+                <div className="pentagram-node" style={{ left: '50%', top: '50%', zIndex: 5 }}>
+                  <div className="zone-slot-box summon-slot">
+                    {opp.summonZone && !isHiddenCard(opp.summonZone) ? (
+                      <RitualCard
+                        card={CARD_BY_ID[opp.summonZone.cardId]}
+                        scale="board"
+                        instance={opp.summonZone}
+                        attackBreakdown={computeSpiritAttackBreakdown(viewState, oppId, opp.summonZone, 'summon')}
+                        effectiveElement={getEffectiveElement(opp, opp.summonZone, 'summon')}
+                        targetable={legalAttackTargets.some((t) => t.instanceId === opp.summonZone?.instanceId)}
+                        onClick={() =>
+                          handleClickOpponentTarget({
+                            playerId: oppId,
+                            zone: 'summon',
+                            instanceId: opp.summonZone!.instanceId,
+                          })
+                        }
+                        onInspect={setInspectedCardId}
+                      />
+                    ) : (
+                      <span className="zone-slot-label">OPP SUMMON</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Opponent 5 Pentagram Ritual Zones (mirrored) */}
+                {[
+                  { x: 50, y: 85, label: 'R1' },
+                  { x: 15, y: 61, label: 'R2' },
+                  { x: 27, y: 17, label: 'R3' },
+                  { x: 73, y: 17, label: 'R4' },
+                  { x: 85, y: 61, label: 'R5' },
+                ].map((pt, idx) => {
+                  const slot = opp.ritualZones[idx];
+                  const isTarget = slot ? legalAttackTargets.some((t) => t.instanceId === slot.instanceId) : false;
+                  const isDissPicked = slot ? dissipationSelection.some((d) => d.instanceId === slot.instanceId) : false;
+                  const ref: CombatTargetRef | null = slot
+                    ? { playerId: oppId, zone: 'ritual', slotIndex: idx, instanceId: slot.instanceId }
+                    : null;
+                  return (
+                    <div key={pt.label} className="pentagram-node" style={{ left: `${pt.x}%`, top: `${pt.y}%` }}>
+                      <div className="zone-slot-box">
+                        {slot === null ? (
+                          <span className="zone-slot-label">{pt.label}</span>
+                        ) : !isHiddenCard(slot) ? (
+                          <RitualCard
+                            card={CARD_BY_ID[slot.cardId]}
+                            scale="board"
+                            instance={slot}
+                            attackBreakdown={
+                              slot.faceUp && CARD_BY_ID[slot.cardId]?.type === 'spirit'
+                                ? computeSpiritAttackBreakdown(viewState, oppId, slot, 'ritual')
+                                : undefined
+                            }
+                            scried={!slot.faceUp}
+                            selected={isDissPicked}
+                            targetable={isTarget}
+                            onClick={() => ref && handleClickOpponentTarget(ref)}
+                            onInspect={setInspectedCardId}
+                          />
+                        ) : (
+                          <CardBack
+                            scale="board"
+                            label="SET"
+                            counters={slot.counters}
+                            selected={isDissPicked}
+                            targetable={isTarget}
+                            onClick={() => ref && handleClickOpponentTarget(ref)}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+            <div className="opp-zones-row">
+              {/* Opponent Land */}
+              {opp.landZone && !isHiddenCard(opp.landZone) && (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                  <span style={{ fontSize: '0.68rem', fontFamily: 'var(--font-display)' }}>LAND</span>
+                  <RitualCard
+                    card={CARD_BY_ID[opp.landZone.cardId]}
+                    scale="board"
+                    instance={opp.landZone}
+                    targetable={legalAttackTargets.some((t) => t.instanceId === opp.landZone?.instanceId)}
+                    onClick={() =>
+                      handleClickOpponentTarget({
+                        playerId: oppId,
+                        zone: 'land',
+                        instanceId: opp.landZone!.instanceId,
+                      })
+                    }
+                    onInspect={setInspectedCardId}
+                  />
+                </div>
+              )}
+
+              {/* Opponent Summon Zone */}
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                <span style={{ fontSize: '0.68rem', fontFamily: 'var(--font-display)', color: 'var(--wax-crimson)' }}>
+                  SUMMON ZONE
+                </span>
+                <div className="zone-slot-box summon-slot">
+                  {opp.summonZone && !isHiddenCard(opp.summonZone) ? (
+                    <RitualCard
+                      card={CARD_BY_ID[opp.summonZone.cardId]}
+                      scale="board"
+                      instance={opp.summonZone}
+                      attackBreakdown={computeSpiritAttackBreakdown(viewState, oppId, opp.summonZone, 'summon')}
+                      effectiveElement={getEffectiveElement(opp, opp.summonZone, 'summon')}
+                      targetable={legalAttackTargets.some((t) => t.instanceId === opp.summonZone?.instanceId)}
+                      onClick={() =>
+                        handleClickOpponentTarget({
+                          playerId: oppId,
+                          zone: 'summon',
+                          instanceId: opp.summonZone!.instanceId,
+                        })
+                      }
+                      onInspect={setInspectedCardId}
+                    />
+                  ) : (
+                    <span className="zone-slot-label">Empty</span>
+                  )}
+                </div>
+              </div>
+
+              {/* Opponent 5 Ritual Zones */}
+              {opp.ritualZones.map((slot, idx) => {
+                const isTarget = slot ? legalAttackTargets.some((t) => t.instanceId === slot.instanceId) : false;
+                const isDissPicked = slot ? dissipationSelection.some((d) => d.instanceId === slot.instanceId) : false;
+                const ref: CombatTargetRef | null = slot
+                  ? { playerId: oppId, zone: 'ritual', slotIndex: idx, instanceId: slot.instanceId }
+                  : null;
+                return (
+                  <div key={idx} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                    <span style={{ fontSize: '0.68rem', fontFamily: 'var(--font-display)', color: 'var(--ink-faded)' }}>
+                      R{idx + 1}
+                    </span>
+                    <div className="zone-slot-box">
+                      {slot === null ? (
+                        <span className="zone-slot-label">—</span>
+                      ) : !isHiddenCard(slot) ? (
+                        <RitualCard
+                          card={CARD_BY_ID[slot.cardId]}
+                          scale="board"
+                          instance={slot}
+                          attackBreakdown={
+                            slot.faceUp && CARD_BY_ID[slot.cardId]?.type === 'spirit'
+                              ? computeSpiritAttackBreakdown(viewState, oppId, slot, 'ritual')
+                              : undefined
+                          }
+                          scried={!slot.faceUp}
+                          selected={isDissPicked}
+                          targetable={isTarget}
+                          onClick={() => ref && handleClickOpponentTarget(ref)}
+                          onInspect={setInspectedCardId}
+                        />
+                      ) : (
+                        <CardBack
+                          scale="board"
+                          label="SET"
+                          counters={slot.counters}
+                          selected={isDissPicked}
+                          targetable={isTarget}
+                          onClick={() => ref && handleClickOpponentTarget(ref)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            )}
+          </section>
+
+          {/* Combat Prompt Bar */}
+          {isMyTurn && viewState.phase === 'COMBAT' && (
+            <div className="context-action-bar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Swords size={18} color="var(--wax-crimson)" />
+                <span>
+                  {legalAttackTargets.length > 0
+                    ? dissipationMax > 1
+                      ? `Dissipation ${dissipationMax}: Click up to ${dissipationMax} opponent Ritual Zone targets (or 1 Summon target) to strike!`
+                      : 'Combat Phase: Click a pulsing opponent card to attack with your Summoned Spirit.'
+                    : 'No available attacks (either Summon Zone is empty, Fatigued, already attacked, or opponent has no cards on field).'}
+                </span>
+              </div>
+              {dissipationSelection.length > 0 && (
+                <button
+                  className="ink-btn ink-btn-crimson"
+                  onClick={() => {
+                    dispatchGameAction({ type: 'DECLARE_ATTACK', targets: dissipationSelection });
+                    setDissipationSelection([]);
+                  }}
+                >
+                  Strike {dissipationSelection.length} Target(s)
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Own Player HUD & Turn Budgets */}
+          <div className="budget-strip">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.08rem' }}>
+                {self.name} {isMyTurn ? '★ YOUR TURN' : '(Waiting...)'}
+              </strong>
+              <span className="fortitude-badge">♥ {self.fortitude} Fortitude</span>
+              <span className="ritual-lv-badge">Ritual Lv. {selfRitualLevel} / 5</span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+              <span className={`budget-pill ${self.turnBudgets.setUsed ? 'used' : ''}`}>Set (1/t)</span>
+              <span className={`budget-pill ${self.turnBudgets.summonUsed ? 'used' : ''}`}>Summon (1/t)</span>
+              <span className={`budget-pill ${self.turnBudgets.shiftUsed ? 'used' : ''}`}>Shift (1/t)</span>
+              <span className={`budget-pill ${self.turnBudgets.landUsed ? 'used' : ''}`}>Land (1/t)</span>
+            </div>
+          </div>
+
+          {/* True Pentagram Playmat */}
+          <PentagramField
+            viewState={viewState}
+            player={self}
+            playerId={selfId}
+            selectedRitualSlot={selectedRitualSlot}
+            selectedSummon={selectedSummon}
+            canDropToRitual={Boolean(pendingHandIntent && selectedHandId) || (selectedSummon && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed)}
+            canDropToSummon={
+              Boolean(
+                selectedHandId &&
+                  selectedHandDef?.type === 'spirit' &&
+                  self.summonZone === null &&
+                  isMyTurn &&
+                  viewState.phase === 'LAY' &&
+                  !self.turnBudgets.summonUsed
+              ) ||
+              Boolean(
+                selectedRitualSlot !== null &&
+                  isMyTurn &&
+                  viewState.phase === 'LAY' &&
+                  !self.turnBudgets.shiftUsed
+              )
+            }
+            canDropToLand={Boolean(
+              selectedHandId &&
+                selectedHandDef &&
+                cardHasLore(selectedHandDef, 'Land') &&
+                isMyTurn &&
+                viewState.phase === 'LAY' &&
+                !self.turnBudgets.landUsed
+            )}
+            canDrawFromDeck={canDrawFromDeck}
+            onClickRitualSlot={handleClickOwnRitualSlot}
+            onClickSummonSlot={handleClickOwnSummon}
+            onClickLandSlot={handleClickOwnLand}
+            onDrawFromDeck={() => {
+              clearSelection();
+              dispatchGameAction({ type: 'ADVANCE_PHASE' });
+            }}
+            onOpenPile={(pile) => setOpenPile({ ownerId: selfId, pile })}
+            onInspect={setInspectedCardId}
+          />
+
+          {/* Contextual Action Bar for Selected Hand or Field Card */}
+          {(selectedHandDef || selectedRitualDef || activeFieldCardForAbility) && (
+            <div className="context-action-bar">
+              {selectedHandDef && selectedHandId && (
+                <>
+                  <div>
+                    <strong style={{ fontFamily: 'var(--font-display)' }}>{selectedHandDef.name}</strong>{' '}
+                    <span className="marginalia">
+                      (Lv.{getEffectiveCardLevel(viewState, selfId, selectedHandDef)} · Ritual Lv.{selfRitualLevel})
+                    </span>
+                    {pendingHandIntent && (
+                      <span style={{ marginLeft: 8, color: 'var(--herb-green)', fontWeight: 700 }}>
+                        → Click any glowing Ritual Zone slot on the pentagram!
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.setUsed && (
+                      <>
+                        <button
+                          className="ink-btn ink-btn-primary"
+                          onClick={() => setPendingHandIntent('set')}
+                        >
+                          Set Face-Down
+                        </button>
+                        {selectedHandDef.type !== 'trap' && !cardHasLore(selectedHandDef, 'Land') && (
+                          <button
+                            className="ink-btn"
+                            onClick={() => setPendingHandIntent('play-ritual')}
+                          >
+                            Play Face-Up (Ritual)
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {isMyTurn &&
+                      viewState.phase === 'LAY' &&
+                      selectedHandDef.type === 'spirit' &&
+                      !self.turnBudgets.summonUsed &&
+                      self.summonZone === null && (
+                        <button
+                          className="ink-btn ink-btn-crimson"
+                          onClick={() => {
+                            dispatchGameAction({ type: 'SUMMON_FROM_HAND', handInstanceId: selectedHandId });
+                            clearSelection();
+                          }}
+                        >
+                          Summon to Center
+                        </button>
+                      )}
+                    {isMyTurn &&
+                      viewState.phase === 'LAY' &&
+                      cardHasLore(selectedHandDef, 'Land') &&
+                      !self.turnBudgets.landUsed && (
+                        <button
+                          className="ink-btn ink-btn-primary"
+                          onClick={() => {
+                            dispatchGameAction({ type: 'PLAY_LAND', handInstanceId: selectedHandId });
+                            clearSelection();
+                          }}
+                        >
+                          Activate Land
+                        </button>
+                      )}
+                    <button className="ink-btn" onClick={() => setInspectedCardId(selectedHandDef.id)}>
+                      <Eye size={14} /> Inspect
+                    </button>
+                    <button className="ink-btn ink-btn-ghost" onClick={clearSelection}>
+                      <X size={14} />
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {!selectedHandDef && selectedRitualSlot !== null && selectedRitualCard && !isHiddenCard(selectedRitualCard) && selectedRitualDef && (
+                <>
+                  <div>
+                    <strong style={{ fontFamily: 'var(--font-display)' }}>
+                      Ritual Zone {selectedRitualSlot + 1}: {selectedRitualDef.name}
+                    </strong>{' '}
+                    <span className="marginalia">
+                      ({selectedRitualCard.faceUp ? 'Face-Up' : 'Set Face-Down'})
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {isMyTurn && viewState.phase === 'LAY' && !selectedRitualCard.faceUp && (
+                      <button
+                        className="ink-btn ink-btn-primary"
+                        onClick={() => {
+                          dispatchGameAction({ type: 'ACTIVATE_RITUAL_CARD', slotIndex: selectedRitualSlot });
+                          clearSelection();
+                        }}
+                      >
+                        Activate / Flip Face-Up
+                      </button>
+                    )}
+                    {isMyTurn &&
+                      viewState.phase === 'LAY' &&
+                      selectedRitualCard.faceUp &&
+                      selectedRitualDef.type === 'spirit' &&
+                      !self.turnBudgets.shiftUsed && (
+                        <button
+                          className="ink-btn ink-btn-crimson"
+                          onClick={() => {
+                            dispatchGameAction({ type: 'SHIFT_CARD', ritualSlotIndex: selectedRitualSlot });
+                            clearSelection();
+                          }}
+                        >
+                          Shift ⇄ Summon Zone
+                        </button>
+                      )}
+                    <button className="ink-btn" onClick={() => setInspectedCardId(selectedRitualDef.id)}>
+                      <Eye size={14} /> Inspect
+                    </button>
+                    <button className="ink-btn ink-btn-ghost" onClick={clearSelection}>
+                      <X size={14} />
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {/* Card Activated Ability Controls */}
+              {isMyTurn &&
+                viewState.phase === 'LAY' &&
+                activeFieldCardForAbility &&
+                ABILITY_IDS.has(activeFieldCardForAbility.def.id) &&
+                !activeFieldCardForAbility.card.usedAbilityThisTurn && (
+                  <div style={{ width: '100%', borderTop: '1px dashed var(--ink-hairline)', paddingTop: 6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <span className="marginalia">Card Ability:</span>
+                    {activeFieldCardForAbility.def.id === 'avatar-of-xibalba' ? (
+                      <>
+                        <label style={{ fontSize: '0.85rem' }}>
+                          Self-damage X:{' '}
+                          <input
+                            type="number"
+                            className="ink-input"
+                            style={{ width: 62, padding: '2px 5px' }}
+                            min={1}
+                            max={Math.max(1, activeFieldCardForAbility.card.currentFortitude - 1)}
+                            value={xibalbaDmg}
+                            onChange={(e) => setXibalbaDmg(Number(e.target.value))}
+                          />
+                        </label>
+                        <button
+                          className="ink-btn ink-btn-primary"
+                          onClick={() =>
+                            dispatchGameAction({
+                              type: 'USE_CARD_ABILITY',
+                              zone: activeFieldCardForAbility.zone,
+                              slotIndex: activeFieldCardForAbility.slotIndex,
+                              payload: { damage: xibalbaDmg },
+                            })
+                          }
+                        >
+                          Buff Vampires (+{Math.floor(xibalbaDmg / 2)} ATK)
+                        </button>
+                      </>
+                    ) : activeFieldCardForAbility.def.id === 'deep-one-harbinger' ? (
+                      self.ritualZones.map((s, idx) =>
+                        s && idx !== activeFieldCardForAbility.slotIndex ? (
+                          <button
+                            key={idx}
+                            className="ink-btn"
+                            onClick={() =>
+                              dispatchGameAction({
+                                type: 'USE_CARD_ABILITY',
+                                zone: activeFieldCardForAbility.zone,
+                                slotIndex: activeFieldCardForAbility.slotIndex,
+                                payload: { targetSlotIndex: idx },
+                              })
+                            }
+                          >
+                            Flip Ritual Zone {idx + 1}
+                          </button>
+                        ) : null
+                      )
+                    ) : (
+                      <button
+                        className="ink-btn ink-btn-primary"
+                        onClick={() =>
+                          dispatchGameAction({
+                            type: 'USE_CARD_ABILITY',
+                            zone: activeFieldCardForAbility.zone,
+                            slotIndex: activeFieldCardForAbility.slotIndex,
+                          })
+                        }
+                      >
+                        Trigger {activeFieldCardForAbility.def.name}&apos;s Ability
+                      </button>
+                    )}
+                  </div>
+                )}
+            </div>
+          )}
+
+          {/* Player's Hand Tray */}
+          <section className="hand-tray">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.92rem' }}>
+                YOUR HAND ({self.hand.length})
+              </strong>
+              <span className="marginalia">Click a card to play/set · Right-click any card to inspect</span>
+            </div>
+            <div className="hand-cards-scroll">
+            <div className="hand-cards-row">
+              {self.hand.length === 0 ? (
+                <div className="marginalia" style={{ padding: '1rem' }}>
+                  Your hand is empty.
+                </div>
+              ) : (
+                self.hand.map((c) => {
+                  if (isHiddenCard(c)) return <CardBack key={c.instanceId} scale="hand" />;
+                  const def = CARD_BY_ID[c.cardId];
+                  const effLv = getEffectiveCardLevel(viewState, selfId, def);
+                  const canPlay = isMyTurn && viewState.phase === 'LAY' && effLv <= selfRitualLevel;
+                  return (
+                    <RitualCard
+                      key={c.instanceId}
+                      card={def}
+                      scale="hand"
+                      instance={c}
+                      effectiveLevel={effLv}
+                      playable={canPlay}
+                      selected={selectedHandId === c.instanceId}
+                      onClick={() => {
+                        setSelectedRitualSlot(null);
+                        setSelectedSummon(false);
+                        setPendingHandIntent(null);
+                        setSelectedHandId(selectedHandId === c.instanceId ? null : c.instanceId);
+                      }}
+                      onInspect={setInspectedCardId}
+                    />
+                  );
+                })
+              )}
+            </div>
+            </div>
+          </section>
+        </main>
+
+        {/* Right Side Folio: Chronicle Log, Live Wu Xing Breakdown, Wizard's Table Override */}
+        <TableOverrideDrawer
+          viewState={viewState}
+          selfId={selfId}
+          oppId={oppId}
+          dispatch={(a) => dispatchGameAction(a)}
+          sendPing={sendMarginaliaPing}
+        />
+      </div>
+
+      {/* SETUP MODAL: Cut Opponent's Deck */}
+      {viewState.phase === 'SETUP_CUT' && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(18, 13, 9, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            zIndex: 900,
+          }}
+        >
+          <div className="parchment-sheet" style={{ maxWidth: 460, width: '100%', padding: '1.5rem', textAlign: 'center' }}>
+            <Scissors size={30} color="var(--wax-crimson)" />
+            <h2 style={{ fontSize: '1.6rem', margin: '0.4rem 0' }}>Split Opponent&apos;s Deck</h2>
+            {!self.hasCutOpponentDeck ? (
+              <>
+                <p style={{ margin: '0.4rem 0 1rem' }}>
+                  Choose where to cut <strong>{opp.name}&apos;s</strong> deck ({opp.deckCount} cards):
+                </p>
+                <input
+                  type="range"
+                  min={1}
+                  max={Math.max(2, opp.deckCount - 1)}
+                  value={Math.min(cutIndex, Math.max(1, opp.deckCount - 1))}
+                  onChange={(e) => setCutIndex(Number(e.target.value))}
+                  style={{ width: '100%' }}
+                />
+                <div className="marginalia" style={{ margin: '0.4rem 0 1rem' }}>
+                  Cut at card #{cutIndex}
+                </div>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    className="ink-btn ink-btn-crimson"
+                    onClick={() => dispatchGameAction({ type: 'CUT_DECK', cutIndex })}
+                  >
+                    Split Deck Here
+                  </button>
+                  {(mode === 'hotseat' || mode === 'solo') && (
+                    <button
+                      className="ink-btn"
+                      onClick={() => {
+                        dispatchGameAction({ type: 'CUT_DECK', cutIndex }, selfId);
+                        dispatchGameAction({ type: 'CUT_DECK', cutIndex: Math.floor(self.deckCount / 2) }, oppId);
+                      }}
+                    >
+                      Split Both (Quick Setup)
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p className="marginalia">You split the deck! Waiting for {opp.name} to cut yours...</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SETUP MODAL: d6 Initiative Roll */}
+      {viewState.phase === 'SETUP_ROLL' && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(18, 13, 9, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            zIndex: 900,
+          }}
+        >
+          <div className="parchment-sheet" style={{ maxWidth: 480, width: '100%', padding: '1.5rem', textAlign: 'center' }}>
+            <Dices size={32} color="var(--wax-crimson)" />
+            <h2 style={{ fontSize: '1.6rem', margin: '0.4rem 0' }}>Roll 6-Sided Die for First Turn</h2>
+            <p style={{ margin: '0.4rem 0 0.85rem' }}>
+              Highest roll goes first (still gets a Draw phase; Combat unlocks after both duelists draw). Ties re-roll!
+            </p>
+            {viewState.lastRollSummary && (
+              <div
+                style={{
+                  marginBottom: '0.9rem',
+                  padding: '0.5rem 0.75rem',
+                  background: '#fbe9e6',
+                  border: '1.5px solid var(--wax-crimson)',
+                  borderRadius: 4,
+                  color: 'var(--wax-crimson)',
+                  fontWeight: 700,
+                  fontSize: '0.95rem',
+                }}
+              >
+                {viewState.lastRollSummary}
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'space-around', marginBottom: '1rem', fontFamily: 'var(--font-display)', fontSize: '1.15rem' }}>
+              <div>
+                {self.name}:{' '}
+                <strong>
+                  {self.initiativeRoll ? `${['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'][self.initiativeRoll - 1]} (${self.initiativeRoll})` : '—'}
+                </strong>
+              </div>
+              <div>
+                {opp.name}:{' '}
+                <strong>
+                  {opp.initiativeRoll ? `${['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'][opp.initiativeRoll - 1]} (${opp.initiativeRoll})` : '—'}
+                </strong>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+              {self.initiativeRoll === null ? (
+                <button
+                  className="ink-btn ink-btn-crimson"
+                  onClick={() => dispatchGameAction({ type: 'ROLL_INITIATIVE' })}
+                >
+                  Roll d6
+                </button>
+              ) : (
+                <span className="marginalia">Waiting for {opp.name} to roll...</span>
+              )}
+              {(mode === 'hotseat' || mode === 'solo') && (
+                <button
+                  className="ink-btn ink-btn-primary"
+                  onClick={() => {
+                    if (self.initiativeRoll === null) dispatchGameAction({ type: 'ROLL_INITIATIVE' }, selfId);
+                    if (opp.initiativeRoll === null) dispatchGameAction({ type: 'ROLL_INITIATIVE' }, oppId);
+                  }}
+                >
+                  Roll Both Dice
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* INTERACTIVE TRIGGERED EFFECT POPUP (Call / Revenge / Recall / Dredge) */}
+      {viewState.pendingEffect && viewState.pendingEffect.playerId === selfId && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(18, 13, 9, 0.78)',
+            backdropFilter: 'blur(2px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            zIndex: 940,
+          }}
+        >
+          <div
+            className="parchment-sheet"
+            style={{
+              maxWidth: 820,
+              width: '100%',
+              maxHeight: '88vh',
+              overflowY: 'auto',
+              padding: '1.4rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.9rem',
+            }}
+          >
+            <div style={{ borderBottom: '2px solid var(--wax-crimson)', paddingBottom: '0.55rem' }}>
+              <div style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', color: 'var(--wax-crimson)', letterSpacing: '0.06em' }}>
+                ⚡ EFFECT TRIGGERED
+              </div>
+              <h2 style={{ fontSize: '1.5rem', marginTop: 2 }}>{viewState.pendingEffect.title}</h2>
+              <p style={{ margin: '0.35rem 0 0', color: 'var(--ink-iron)' }}>
+                {viewState.pendingEffect.description}
+              </p>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.9rem',
+                justifyContent: 'center',
+                padding: '0.35rem 0',
+              }}
+            >
+              {viewState.pendingEffect.options.map((opt) => {
+                const def = CARD_BY_ID[opt.cardId];
+                if (!def) return null;
+                return (
+                  <div
+                    key={opt.instanceId}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <RitualCard
+                      card={def}
+                      scale="hand"
+                      playable
+                      onClick={() =>
+                        dispatchGameAction({
+                          type: 'RESOLVE_EFFECT_CHOICE',
+                          promptId: viewState.pendingEffect!.id,
+                          chosenInstanceId: opt.instanceId,
+                        })
+                      }
+                      onInspect={setInspectedCardId}
+                    />
+                    {opt.sublabel && (
+                      <span className="marginalia" style={{ fontSize: '0.9rem' }}>
+                        {opt.sublabel}
+                      </span>
+                    )}
+                    <button
+                      className="ink-btn ink-btn-primary"
+                      style={{ fontSize: '0.8rem', padding: '3px 10px' }}
+                      onClick={() =>
+                        dispatchGameAction({
+                          type: 'RESOLVE_EFFECT_CHOICE',
+                          promptId: viewState.pendingEffect!.id,
+                          chosenInstanceId: opt.instanceId,
+                        })
+                      }
+                    >
+                      Select
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {viewState.pendingEffect.allowSkip && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px dashed var(--ink-hairline)', paddingTop: '0.7rem' }}>
+                <button
+                  className="ink-btn ink-btn-ghost"
+                  onClick={() =>
+                    dispatchGameAction({
+                      type: 'RESOLVE_EFFECT_CHOICE',
+                      promptId: viewState.pendingEffect!.id,
+                      chosenInstanceId: null,
+                    })
+                  }
+                >
+                  Skip Optional Effect
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* PACT OF UNANIMOUS VICTORY MODAL */}
+      {viewState.phase === 'PACT_VOTE' && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(18, 13, 9, 0.78)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            zIndex: 950,
+          }}
+        >
+          <div className="parchment-sheet" style={{ maxWidth: 480, width: '100%', padding: '1.6rem', textAlign: 'center' }}>
+            <h2 style={{ fontSize: '1.7rem', color: 'var(--wax-crimson)' }}>Pact of Unanimous Victory</h2>
+            <p>
+              All duelists reached 0 Fortitude simultaneously! Per the sacred rules of Ritual Duel, you must{' '}
+              <strong>unanimously agree on a winner</strong>—or everyone loses!
+            </p>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: '1rem' }}>
+              {viewState.turnOrder.map((pid) => (
+                <button
+                  key={pid}
+                  className="ink-btn ink-btn-primary"
+                  onClick={() => dispatchGameAction({ type: 'CAST_PACT_VOTE', nomineePlayerId: pid })}
+                >
+                  Vote: {viewState.players[pid].name}
+                </button>
+              ))}
+            </div>
+            {self.pactVote && (
+              <div className="marginalia" style={{ marginTop: 10 }}>
+                Your vote is sealed for {viewState.players[self.pactVote]?.name}. Waiting on {opp.name}...
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* GAME OVER MODAL */}
+      {viewState.phase === 'GAME_OVER' && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(18, 13, 9, 0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            zIndex: 960,
+          }}
+        >
+          <div className="parchment-sheet" style={{ maxWidth: 480, width: '100%', padding: '1.8rem', textAlign: 'center' }}>
+            <h1 style={{ fontSize: '2.1rem', color: 'var(--wax-crimson)' }}>
+              {viewState.winnerId === 'DRAW_ALL_LOSE'
+                ? 'EVERYONE LOSES!'
+                : viewState.winnerId === selfId
+                  ? 'VICTORY!'
+                  : `${viewState.players[viewState.winnerId ?? '']?.name ?? 'Opponent'} WINS`}
+            </h1>
+            <p style={{ fontSize: '1.08rem', margin: '0.6rem 0 1.25rem' }}>{viewState.winReason}</p>
+            <button className="ink-btn ink-btn-primary" onClick={leaveMatch}>
+              Fold Up Playmat &amp; Return
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* PILE VIEWER MODAL (Cemetery / Abyss / Own Deck) */}
+      {openPile && (
+        <div
+          onClick={() => setOpenPile(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(18, 13, 9, 0.78)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1.25rem',
+            zIndex: 920,
+          }}
+        >
+          <div
+            className="parchment-sheet"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: 860, width: '100%', maxHeight: '85vh', overflowY: 'auto', padding: '1.25rem' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <h2 style={{ fontSize: '1.45rem' }}>
+                {viewState.players[openPile.ownerId]?.name}&apos;s {openPile.pile.toUpperCase()}
+              </h2>
+              <button className="ink-btn" onClick={() => setOpenPile(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.85rem', justifyContent: 'center' }}>
+              {(() => {
+                const p = viewState.players[openPile.ownerId];
+                const list =
+                  openPile.pile === 'cemetery' ? p.cemetery : openPile.pile === 'abyss' ? p.abyss : p.deck;
+                if (list.length === 0) {
+                  return <div className="marginalia" style={{ padding: '2rem' }}>Empty.</div>;
+                }
+                return list.map((c) => {
+                  const def = CARD_BY_ID[c.cardId];
+                  return (
+                    <div key={c.instanceId} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
+                      <RitualCard
+                        card={def}
+                        scale="hand"
+                        instance={c}
+                        onClick={() => setInspectedCardId(def.id)}
+                        onInspect={setInspectedCardId}
+                      />
+                      {openPile.ownerId === selfId && (
+                        <button
+                          className="ink-btn"
+                          style={{ fontSize: '0.76rem', padding: '2px 8px' }}
+                          onClick={() => {
+                            dispatchGameAction({
+                              type: 'OVERRIDE_MOVE_CARD',
+                              ownerId: selfId,
+                              instanceId: c.instanceId,
+                              toZone: 'hand',
+                            });
+                            setOpenPile(null);
+                          }}
+                        >
+                          {openPile.pile === 'cemetery'
+                            ? 'Recall → Hand'
+                            : openPile.pile === 'abyss'
+                              ? 'Dredge → Hand'
+                              : 'Call → Hand'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
