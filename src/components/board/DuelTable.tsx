@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Dices, Eye, Flag, LogOut, RefreshCw, Scissors, Settings, Shield, Swords, X } from 'lucide-react';
+import { playTableSfx } from '../../audio/tableSfx';
 import { CARD_BY_ID } from '../../data/cardLoader';
 import { KEYWORD_GLOSSARY } from '../../data/keywords';
-import { cardHasLore } from '../../engine/elements';
+import { cardHasLore, elementalModifierValue, ELEMENT_META } from '../../engine/elements';
 import {
   computeSpiritAttackBreakdown,
   getActivePlayerId,
@@ -38,6 +39,9 @@ export const DuelTable: React.FC = () => {
     sendMarginaliaPing,
     setInspectedCardId,
     setSettingsOpen,
+    settings,
+    rematchRequestedBy,
+    requestRematch,
     leaveMatch,
     pushToast,
   } = useGameStore();
@@ -54,6 +58,136 @@ export const DuelTable: React.FC = () => {
   const [confirmConcede, setConfirmConcede] = useState(false);
   const [hover, setHover] = useState<{ instanceId?: string; cardId?: string } | null>(null);
   const [slotChoice, setSlotChoice] = useState<number | null>(null);
+  const [phaseStamp, setPhaseStamp] = useState<{ id: number; text: string } | null>(null);
+  const [callouts, setCallouts] = useState<{ id: string; text: string; kind: 'damage' | 'trap' }[]>([]);
+
+  const lastLogIdRef = useRef<string | null>(null);
+  const lastPhaseKeyRef = useRef<string | null>(null);
+
+  // Watch match log for tabletop SFX + floating overflow / trap callouts
+  useEffect(() => {
+    if (!viewState) return;
+    const logs = viewState.log;
+    if (logs.length === 0) return;
+    if (lastLogIdRef.current === null) {
+      lastLogIdRef.current = logs[logs.length - 1].id;
+      return;
+    }
+    const prevIdx = logs.findIndex((l) => l.id === lastLogIdRef.current);
+    const fresh = prevIdx >= 0 ? logs.slice(prevIdx + 1) : logs.slice(-2);
+    lastLogIdRef.current = logs[logs.length - 1].id;
+    if (fresh.length === 0) return;
+
+    const sfxOn = settings.enableSfx;
+    const newCallouts: { id: string; text: string; kind: 'damage' | 'trap' }[] = [];
+    let playedSfx = false;
+
+    for (const entry of fresh) {
+      if (entry.text.includes('💥')) {
+        newCallouts.push({ id: `${entry.id}-ov`, text: entry.text, kind: 'damage' });
+        if (!playedSfx) {
+          playTableSfx('combatHit', sfxOn);
+          playedSfx = true;
+        }
+      } else if (entry.text.includes('🪤 TRAP')) {
+        newCallouts.push({ id: `${entry.id}-tr`, text: entry.text, kind: 'trap' });
+        if (!playedSfx) {
+          playTableSfx('trapSnap', sfxOn);
+          playedSfx = true;
+        }
+      } else if (!playedSfx) {
+        if (entry.text.includes('⚔️') || entry.text.includes('shatters')) {
+          playTableSfx('combatHit', sfxOn);
+          playedSfx = true;
+        } else if (entry.text.includes('🎲')) {
+          playTableSfx('diceRoll', sfxOn);
+          playedSfx = true;
+        } else if (entry.text.includes('activates') || entry.text.includes('flips')) {
+          playTableSfx('cardFlip', sfxOn);
+          playedSfx = true;
+        } else if (
+          entry.text.includes('draws') ||
+          entry.text.includes('sets a card') ||
+          entry.text.includes('summons') ||
+          entry.text.includes('plays ')
+        ) {
+          playTableSfx('cardSlide', sfxOn);
+          playedSfx = true;
+        }
+      }
+    }
+
+    if (newCallouts.length > 0) {
+      setCallouts((prev) => [...prev.slice(-2), ...newCallouts]);
+      const ids = new Set(newCallouts.map((c) => c.id));
+      setTimeout(() => {
+        setCallouts((prev) => prev.filter((c) => !ids.has(c.id)));
+      }, 2050);
+    }
+  }, [viewState?.seq, settings.enableSfx]);
+
+  // Brief ink-stamp banner on turn/phase transitions
+  useEffect(() => {
+    if (!viewState) return;
+    if (!PHASES.includes(viewState.phase)) return;
+    const active = getActivePlayerId(viewState);
+    const key = `${viewState.turnNumber}-${active}-${viewState.phase}`;
+    if (lastPhaseKeyRef.current === null) {
+      lastPhaseKeyRef.current = key;
+      return;
+    }
+    if (lastPhaseKeyRef.current === key) return;
+    lastPhaseKeyRef.current = key;
+
+    const who = active === localViewerId ? 'YOUR TURN' : `${viewState.players[active]?.name ?? 'OPPONENT'}'S TURN`;
+    const stampText = viewState.phase === 'DRAW' ? `${who} · TURN ${viewState.turnNumber}` : `${who} · ${viewState.phase} PHASE`;
+    const id = Date.now();
+    setPhaseStamp({ id, text: stampText });
+    playTableSfx('phaseStamp', settings.enableSfx);
+    const t = setTimeout(() => {
+      setPhaseStamp((cur) => (cur?.id === id ? null : cur));
+    }, 1250);
+    return () => clearTimeout(t);
+  }, [viewState?.turnNumber, viewState?.phase, viewState?.activePlayerIndex, localViewerId, settings.enableSfx]);
+
+  // Keyboard shortcuts: Space advances phase, Esc clears selection / closes modals
+  useEffect(() => {
+    if (!viewState) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Escape') {
+        setOpenPile(null);
+        setConfirmConcede(false);
+        setSlotChoice(null);
+        setSelectedHandId(null);
+        setPendingHandIntent(null);
+        setSelectedRitualSlot(null);
+        setSelectedSummon(false);
+        setDissipationSelection([]);
+      } else if (e.key === ' ') {
+        const myTurnNow = getActivePlayerId(viewState) === localViewerId;
+        const canAdvNow =
+          myTurnNow &&
+          !viewState.pendingCombat &&
+          !viewState.pendingEffect &&
+          PHASES.includes(viewState.phase) &&
+          !openPile;
+        if (canAdvNow) {
+          e.preventDefault();
+          setSelectedHandId(null);
+          setPendingHandIntent(null);
+          setSelectedRitualSlot(null);
+          setSelectedSummon(false);
+          setSlotChoice(null);
+          setDissipationSelection([]);
+          dispatchGameAction({ type: 'ADVANCE_PHASE' });
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [viewState, localViewerId, openPile, dispatchGameAction]);
 
   if (!viewState) return null;
 
@@ -251,12 +385,56 @@ export const DuelTable: React.FC = () => {
     return 'Next Phase';
   };
 
-  // Hover preview (large card + combat prediction) driven by event delegation on data attributes
+  // Hover preview (large card + LIVE field stats + combat prediction) driven by event delegation
   const hoverCardDef = hover?.cardId ? CARD_BY_ID[hover.cardId] : undefined;
+  const hoverFieldMatch = useMemo(() => {
+    if (!hover?.instanceId) return null;
+    for (const pid of viewState.turnOrder) {
+      const p = viewState.players[pid];
+      if (p.summonZone && !isHiddenCard(p.summonZone) && p.summonZone.instanceId === hover.instanceId) {
+        return { ownerId: pid, zone: 'summon' as const, card: p.summonZone };
+      }
+      for (const s of p.ritualZones) {
+        if (s && !isHiddenCard(s) && s.instanceId === hover.instanceId) {
+          return { ownerId: pid, zone: 'ritual' as const, card: s };
+        }
+      }
+      if (p.landZone && !isHiddenCard(p.landZone) && p.landZone.instanceId === hover.instanceId) {
+        return { ownerId: pid, zone: 'land' as const, card: p.landZone };
+      }
+    }
+    return null;
+  }, [hover?.instanceId, viewState]);
+
+  const hoverLiveBreakdown =
+    hoverFieldMatch &&
+    hoverFieldMatch.zone !== 'land' &&
+    hoverFieldMatch.card.faceUp &&
+    hoverCardDef?.type === 'spirit'
+      ? computeSpiritAttackBreakdown(viewState, hoverFieldMatch.ownerId, hoverFieldMatch.card, hoverFieldMatch.zone)
+      : undefined;
+
+  const hoverLiveElement =
+    hoverFieldMatch && hoverCardDef
+      ? getEffectiveElement(viewState.players[hoverFieldMatch.ownerId], hoverFieldMatch.card, hoverFieldMatch.zone)
+      : undefined;
+
   const hoverAttackRef = hover?.instanceId
     ? legalAttackTargets.find((t) => t.instanceId === hover.instanceId)
     : undefined;
   const attackPreview = hoverAttackRef ? getAttackPreview(viewState, selfId, hoverAttackRef) : null;
+
+  // Pre-play Wu Xing resonance preview when selecting a hand card during Lay Phase
+  const selectedHandWuXingDelta = useMemo(() => {
+    if (!selectedHandDef || selectedHandDef.type === 'trap' || selectedHandDef.element === 'none') return null;
+    if (!self.summonZone || isHiddenCard(self.summonZone) || !self.summonZone.faceUp) return null;
+    const summonDef = CARD_BY_ID[self.summonZone.cardId];
+    if (!summonDef) return null;
+    const summonEl = getEffectiveElement(self, self.summonZone, 'summon');
+    const delta = elementalModifierValue(selectedHandDef.element, selectedHandDef.level, summonEl);
+    if (delta === 0) return null;
+    return { delta, summonName: summonDef.name, sourceEl: selectedHandDef.element };
+  }, [selectedHandDef, self]);
 
   const onArenaMouseOver = (e: React.MouseEvent) => {
     const el = (e.target as HTMLElement).closest?.('[data-instance-id], [data-card-id]') as HTMLElement | null;
@@ -276,12 +454,30 @@ export const DuelTable: React.FC = () => {
             <RitualCard
               card={hoverCardDef}
               scale="gallery"
+              instance={hoverFieldMatch?.card}
+              attackBreakdown={hoverLiveBreakdown}
+              effectiveElement={hoverLiveElement}
               effectiveLevel={
-                hoverAttackRef
-                  ? getEffectiveCardLevel(viewState, hoverAttackRef.playerId, hoverCardDef)
-                  : getEffectiveCardLevel(viewState, selfId, hoverCardDef)
+                hoverFieldMatch
+                  ? getEffectiveCardLevel(viewState, hoverFieldMatch.ownerId, hoverCardDef)
+                  : hoverAttackRef
+                    ? getEffectiveCardLevel(viewState, hoverAttackRef.playerId, hoverCardDef)
+                    : getEffectiveCardLevel(viewState, selfId, hoverCardDef)
               }
             />
+          )}
+          {hoverLiveBreakdown && hoverLiveBreakdown.modifiers.length > 0 && (
+            <div className="hover-stats-strip">
+              <strong>
+                Live ATK {hoverLiveBreakdown.finalAttack}
+              </strong>{' '}
+              (base {hoverLiveBreakdown.baseAttack})
+              {hoverLiveBreakdown.modifiers.slice(0, 3).map((m, i) => (
+                <div key={i} style={{ color: m.delta >= 0 ? 'var(--herb-green)' : 'var(--wax-crimson)' }}>
+                  {m.delta >= 0 ? `+${m.delta}` : m.delta} {m.label}
+                </div>
+              ))}
+            </div>
           )}
           {attackPreview && (
             <div className="attack-preview">
@@ -995,6 +1191,22 @@ export const DuelTable: React.FC = () => {
                         → Click any glowing Ritual Zone slot on the pentagram!
                       </span>
                     )}
+                    {selectedHandWuXingDelta && (
+                      <div
+                        className="marginalia"
+                        style={{
+                          marginTop: 2,
+                          fontWeight: 700,
+                          color: selectedHandWuXingDelta.delta > 0 ? 'var(--herb-green)' : 'var(--wax-crimson)',
+                        }}
+                      >
+                        Wu Xing Preview ({ELEMENT_META[selectedHandWuXingDelta.sourceEl].label} Lv.{selectedHandDef.level}):{' '}
+                        {selectedHandWuXingDelta.delta > 0
+                          ? `+${selectedHandWuXingDelta.delta} ATK`
+                          : `${selectedHandWuXingDelta.delta} ATK`}{' '}
+                        to {selectedHandWuXingDelta.summonName} if played face-up
+                      </div>
+                    )}
                     {isMyTurn && viewState.phase === 'LAY' && !pendingHandIntent && handOptions && handOptions.reasons.length > 0 && (
                       <div className="marginalia" style={{ color: 'var(--wax-crimson)', marginTop: 2 }}>
                         {handOptions.reasons.join(' · ')}
@@ -1620,9 +1832,24 @@ export const DuelTable: React.FC = () => {
                   : `${viewState.players[viewState.winnerId ?? '']?.name ?? 'Opponent'} WINS`}
             </h1>
             <p style={{ fontSize: '1.08rem', margin: '0.6rem 0 1.25rem' }}>{viewState.winReason}</p>
-            <button className="ink-btn ink-btn-primary" onClick={leaveMatch}>
-              Fold Up Playmat &amp; Return
-            </button>
+            {rematchRequestedBy && (
+              <div className="marginalia" style={{ color: 'var(--herb-green)', fontWeight: 700, marginBottom: '0.75rem' }}>
+                {rematchRequestedBy} wants a Rematch!
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button className="ink-btn ink-btn-crimson" onClick={() => requestRematch(false)}>
+                <RefreshCw size={15} /> {mode === 'online-guest' ? 'Request Rematch' : 'Rematch'}
+              </button>
+              {(mode === 'cpu' || mode === 'hotseat' || mode === 'solo') && (
+                <button className="ink-btn" onClick={() => requestRematch(true)}>
+                  Swap Decks &amp; Rematch
+                </button>
+              )}
+              <button className="ink-btn ink-btn-primary" onClick={leaveMatch}>
+                Fold Up Playmat &amp; Return
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1703,11 +1930,30 @@ export const DuelTable: React.FC = () => {
           </div>
         </div>
       )}
-      {/* Bottom-Right Floating Phase Advance Button (always easy to reach!) */}
+      {/* Phase / Turn Ink Stamp */}
+      {phaseStamp && (
+        <div key={phaseStamp.id} className="phase-stamp-banner no-print" aria-live="polite">
+          {phaseStamp.text}
+        </div>
+      )}
+
+      {/* Floating Overflow / Trap Callouts */}
+      {callouts.length > 0 && (
+        <div className="table-callout-stack no-print" aria-live="polite">
+          {callouts.map((c) => (
+            <div key={c.id} className={`table-callout-pill ${c.kind}`}>
+              {c.text}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Bottom-Right Floating Phase Advance Button (always easy to reach! Shortcut: Space) */}
       {canAdvance && (
         <div className="floating-phase-dock no-print">
           <button
             className="ink-btn ink-btn-crimson floating-phase-btn"
+            title="Shortcut: Spacebar"
             onClick={() => {
               clearSelection();
               setDissipationSelection([]);

@@ -1,5 +1,6 @@
 import React from 'react';
-import { Settings, X } from 'lucide-react';
+import { Settings, Volume2, X } from 'lucide-react';
+import { playTableSfx, SfxKind } from '../../audio/tableSfx';
 import { useGameStore } from '../../store/gameStore';
 import { CardStyleToggle } from '../card/CardStyleToggle';
 import { WizardEyeDoodle, WizardMushroomDoodle } from '../ink/InkFilters';
@@ -195,6 +196,46 @@ export const SettingsModal: React.FC = () => {
               </div>
             </span>
           </label>
+
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontSize: '0.94rem' }}>
+            <input
+              type="checkbox"
+              checked={settings.enableSfx}
+              onChange={(e) => updateSettings({ enableSfx: e.target.checked })}
+              style={{ marginTop: 4 }}
+            />
+            <span>
+              <strong>Tabletop Sound Effects (Paper &amp; Wood SFX)</strong>
+              <div style={{ fontSize: '0.84rem', color: 'var(--ink-sepia)' }}>
+                Soft card slide, parchment flip, wooden d6 bounces, trap snap, and ink-pad phase stamp.
+              </div>
+            </span>
+          </label>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', paddingLeft: 24 }}>
+            <Volume2 size={14} color="var(--ink-sepia)" />
+            <span style={{ fontSize: '0.78rem', color: 'var(--ink-sepia)' }}>Audition:</span>
+            {(
+              [
+                ['cardSlide', 'Card'],
+                ['cardFlip', 'Flip'],
+                ['diceRoll', 'Dice'],
+                ['combatHit', 'Hit'],
+                ['trapSnap', 'Trap'],
+                ['phaseStamp', 'Stamp'],
+              ] as [SfxKind, string][]
+            ).map(([kind, label]) => (
+              <button
+                key={kind}
+                type="button"
+                className="ink-btn ink-btn-ghost"
+                style={{ fontSize: '0.74rem', padding: '1px 7px' }}
+                onClick={() => playTableSfx(kind, true)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
           {settings.showWizardFlavor && (
             <div

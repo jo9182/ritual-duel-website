@@ -29,6 +29,7 @@ export interface UserSettings {
   showDoodlePings: boolean;
   enableCardTilt: boolean;
   enablePrismGlaze: boolean;
+  enableSfx: boolean;
 }
 
 const DEFAULT_SETTINGS: UserSettings = {
@@ -36,6 +37,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   showDoodlePings: true,
   enableCardTilt: true,
   enablePrismGlaze: true,
+  enableSfx: true,
 };
 
 function loadSavedSettings(): UserSettings {
@@ -140,6 +142,8 @@ interface GameStoreState {
   connectionStatus: ConnectionStatus;
   connectionDetail: string;
   remoteGuestInfo: { name: string; deckCards: Record<string, number> } | null;
+  lastMatchDecks: { p1DeckId: string; p2DeckId: string } | null;
+  rematchRequestedBy: string | null;
 
   /** In hotseat mode, lets user flip seats between p1 and p2 */
   localViewerId: PlayerId;
@@ -166,6 +170,7 @@ interface GameStoreState {
   startHostedMatch: () => void;
   dispatchGameAction: (action: GameAction, actorOverride?: PlayerId) => void;
   sendMarginaliaPing: (doodle: string) => void;
+  requestRematch: (swapDecks?: boolean) => void;
   leaveMatch: () => void;
 }
 
@@ -328,6 +333,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     if (msg.type === 'MARGINALIA_PING') {
       pushToast(`${msg.senderName} scribbled: ${msg.doodle}`, 'doodle');
+      return;
+    }
+
+    if (msg.type === 'REMATCH_REQUEST') {
+      set({ rematchRequestedBy: msg.senderName });
+      pushToast(`${msg.senderName} requested a Rematch!`);
     }
   };
 
@@ -439,6 +450,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     connectionStatus: 'idle',
     connectionDetail: '',
     remoteGuestInfo: null,
+    lastMatchDecks: null,
+    rematchRequestedBy: null,
     localViewerId: 'p1',
     hotseatPrivacyVeil: false,
     setHotseatPrivacyVeil: (val) => set({ hotseatPrivacyVeil: val }),
@@ -482,6 +495,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set({
         mode,
         cpuThinking: false,
+        lastMatchDecks: { p1DeckId: d1.id, p2DeckId: d2.id },
+        rematchRequestedBy: null,
         localViewerId: 'p1',
         viewState: sanitizeStateForPlayer(canonical, 'p1'),
         route: 'duel',
@@ -514,6 +529,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         mode: 'cpu',
         cpuDifficulty: diff,
         cpuThinking: false,
+        lastMatchDecks: { p1DeckId: d1.id, p2DeckId: d2.id },
+        rematchRequestedBy: null,
         localViewerId: 'p1',
         viewState: sanitizeStateForPlayer(canonical, 'p1'),
         route: 'duel',
@@ -622,6 +639,34 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
     },
 
+    requestRematch: (swapDecks = false) => {
+      const s = get();
+      if (s.mode === 'cpu') {
+        const p1Id = s.lastMatchDecks?.p1DeckId ?? s.selectedDeckId;
+        const p2Id = s.lastMatchDecks?.p2DeckId ?? s.decks[1]?.id ?? s.decks[0].id;
+        s.startCpuMatch(swapDecks ? p2Id : p1Id, swapDecks ? p1Id : p2Id, s.cpuDifficulty);
+        pushToast(swapDecks ? 'Decks swapped — new duel dealt!' : 'Fresh duel dealt!');
+        return;
+      }
+      if (s.mode === 'hotseat' || s.mode === 'solo') {
+        const p1Id = s.lastMatchDecks?.p1DeckId ?? s.selectedDeckId;
+        const p2Id = s.lastMatchDecks?.p2DeckId ?? s.decks[1]?.id ?? s.decks[0].id;
+        s.startLocalMatch(s.mode, swapDecks ? p2Id : p1Id, swapDecks ? p1Id : p2Id);
+        pushToast(swapDecks ? 'Decks swapped — new duel dealt!' : 'Fresh duel dealt!');
+        return;
+      }
+      if (s.mode === 'online-host') {
+        set({ rematchRequestedBy: null });
+        s.startHostedMatch();
+        pushToast('Rematch dealt to both duelists!');
+        return;
+      }
+      if (s.mode === 'online-guest') {
+        activeTransport?.send({ type: 'REMATCH_REQUEST', senderName: s.playerName || 'Guest' });
+        pushToast('Rematch request sent to host!');
+      }
+    },
+
     leaveMatch: () => {
       clearCpuTimer();
       activeTransport?.dispose();
@@ -634,6 +679,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         viewState: null,
         roomCode: '',
         remoteGuestInfo: null,
+        lastMatchDecks: null,
+        rematchRequestedBy: null,
         connectionStatus: 'idle',
         connectionDetail: '',
         route: 'home',

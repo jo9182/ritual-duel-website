@@ -15,6 +15,7 @@ import { CardType, DeckList, Element } from '../types/card';
 import { RitualCard } from '../components/card/RitualCard';
 import { CardStyleToggle } from '../components/card/CardStyleToggle';
 import { PrintSheetModal } from '../components/card/PrintSheetView';
+import { ElementSigil } from '../components/ink/InkFilters';
 
 export const DeckBuilder: React.FC = () => {
   const {
@@ -383,6 +384,75 @@ export const DeckBuilder: React.FC = () => {
                 Relaxed Playtest Rules
               </label>
             </div>
+
+            {/* Compact Deck Level Curve & Wu Xing Element Mix */}
+            {deckEntries.length > 0 && (() => {
+              const lvCounts = [1, 2, 3, 4, 5].map((lv) =>
+                deckEntries.reduce((sum, e) => sum + (e.card.level === lv ? e.qty : 0), 0)
+              );
+              const maxLvCount = Math.max(1, ...lvCounts);
+              const elCounts = ([...CORE_ELEMENTS, 'none'] as Element[]).map((el) => ({
+                el,
+                count: deckEntries.reduce((sum, e) => sum + (e.card.element === el ? e.qty : 0), 0),
+              })).filter((x) => x.count > 0);
+              return (
+                <div
+                  style={{
+                    padding: '0.55rem 0.65rem',
+                    border: '1px dashed var(--ink-sepia)',
+                    borderRadius: 4,
+                    background: 'rgba(255, 250, 238, 0.7)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ fontFamily: 'var(--font-display)', fontSize: '0.76rem', color: 'var(--ink-sepia)' }}>
+                    LEVEL CURVE &amp; WU XING MIX
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, alignItems: 'end', height: 52 }}>
+                    {lvCounts.map((cnt, i) => (
+                      <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--ink-iron)' }}>{cnt}</span>
+                        <div
+                          style={{
+                            width: '100%',
+                            height: Math.max(4, Math.round((cnt / maxLvCount) * 28)),
+                            background: 'var(--ink-iron)',
+                            borderRadius: '2px 2px 0 0',
+                            opacity: cnt > 0 ? 0.85 : 0.2,
+                          }}
+                        />
+                        <span style={{ fontSize: '0.68rem', fontFamily: 'var(--font-display)', color: 'var(--ink-faded)' }}>
+                          L{i + 1}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {elCounts.map(({ el, count }) => (
+                      <span
+                        key={el}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
+                          fontSize: '0.74rem',
+                          padding: '1px 6px',
+                          borderRadius: 3,
+                          border: `1px solid ${ELEMENT_META[el].color}`,
+                          color: ELEMENT_META[el].color,
+                          background: 'rgba(255, 250, 238, 0.9)',
+                          fontWeight: 600,
+                        }}
+                      >
+                        <ElementSigil element={el} size={11} /> {ELEMENT_META[el].label}: {count}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Card List */}
             <div style={{ maxHeight: 330, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
