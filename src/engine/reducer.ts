@@ -1163,13 +1163,29 @@ function resolveCombat(state: GameState): void {
       continue;
     }
 
-    // Face-up Land or Magic card (no fortitude) -> immediately destroyed
+    // Face-up Land or Magic card (0 fortitude) -> immediately destroyed and deals full ATK as overflow damage to owner
     if (!targetDef || targetDef.type !== 'spirit') {
+      const atkBreakdown = computeSpiritAttackBreakdown(
+        state,
+        pending.attackerPlayerId,
+        attacker,
+        'summon',
+        {
+          playerId: targetRef.playerId,
+          card: targetCard,
+          zone: targetRef.zone,
+          role: 'attacker',
+        }
+      );
+      const atkPower = targets.length > 1 ? preCombatBaseAtk : atkBreakdown.finalAttack;
       addLog(state, `${attackerDef.name} shatters ${targetDef?.name ?? 'card'}!`, 'combat');
       destroyFieldCard(state, targetRef.playerId, targetCard, targetRef.zone, targetRef.slotIndex, {
         playerId: pending.attackerPlayerId,
         card: attacker,
       });
+      if (atkPower > 0) {
+        applyOverflowDamage(state, pending.attackerPlayerId, attackerDef, targetRef.playerId, atkPower);
+      }
       continue;
     }
 
@@ -1213,8 +1229,8 @@ function resolveCombat(state: GameState): void {
       targetCard.currentFortitude -= 2;
       addLog(state, `Poisoned Crab sprays aerosol venom for 2 pre-combat damage!`, 'effect');
       if (targetCard.currentFortitude <= 0) {
-        const overflowAllowed = targetRef.zone === 'summon' || cardHasKeyword(targetDef, 'Soullink');
-        const overflow = overflowAllowed ? Math.max(0, atkPower) : 0;
+        // Any face-up card deals overflow damage to its owner when hit
+        const overflow = Math.max(0, atkPower);
         destroyFieldCard(state, targetRef.playerId, targetCard, targetRef.zone, targetRef.slotIndex, {
           playerId: pending.attackerPlayerId,
           card: attacker,
@@ -1234,7 +1250,8 @@ function resolveCombat(state: GameState): void {
     const atkSpeed = (atkSwift ? 1 : 0) - (atkSlow ? 1 : 0);
     const defSpeed = (defSwift ? 1 : 0) - (defSlow ? 1 : 0);
 
-    const overflowAllowed = targetRef.zone === 'summon' || cardHasKeyword(targetDef, 'Soullink');
+    // Any face-up card deals overflow damage to its owner when hit
+    const overflowAllowed = targetCard.faceUp;
 
     const dealAttackerStrike = () => {
       const remainingFort = Math.max(0, targetCard.currentFortitude);
