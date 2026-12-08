@@ -121,7 +121,7 @@ describe('Official 24 Lands/Traps/Magic + Hidden Supplements', () => {
     expect(targets).toHaveLength(1);
     expect(targets[0].instanceId).toBe('p2-candle');
 
-    // Attacking face-up Protective Candle (0 Fortitude) destroys it AND deals overflow damage to p2!
+    // Attacking face-up Protective Candle (non-Spirit) destroys it cleanly with NO overflow damage
     const fortBefore = state.players.p2.fortitude;
     const res = applyGameAction(state, 'p1', {
       type: 'DECLARE_ATTACK',
@@ -129,7 +129,7 @@ describe('Official 24 Lands/Traps/Magic + Hidden Supplements', () => {
     });
     expect(res.error).toBeUndefined();
     expect(res.state.players.p2.ritualZones[0]).toBeNull();
-    expect(res.state.players.p2.fortitude).toBeLessThan(fortBefore);
+    expect(res.state.players.p2.fortitude).toBe(fortBefore);
   });
 
   it('keeps all Traps elementless, triggers face-down Jinn Child, prunes duplicate Calls, lets Enraged Jinn enter at Ritual Lv.2, and allows anytime Dyzamite + Sinister Table-Turn', () => {

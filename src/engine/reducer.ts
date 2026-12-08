@@ -1163,29 +1163,13 @@ function resolveCombat(state: GameState): void {
       continue;
     }
 
-    // Face-up Land or Magic card (0 fortitude) -> immediately destroyed and deals full ATK as overflow damage to owner
+    // Face-up Land or Magic card (no fortitude) -> immediately destroyed (no overflow: only face-up Spirits pass overflow)
     if (!targetDef || targetDef.type !== 'spirit') {
-      const atkBreakdown = computeSpiritAttackBreakdown(
-        state,
-        pending.attackerPlayerId,
-        attacker,
-        'summon',
-        {
-          playerId: targetRef.playerId,
-          card: targetCard,
-          zone: targetRef.zone,
-          role: 'attacker',
-        }
-      );
-      const atkPower = targets.length > 1 ? preCombatBaseAtk : atkBreakdown.finalAttack;
       addLog(state, `${attackerDef.name} shatters ${targetDef?.name ?? 'card'}!`, 'combat');
       destroyFieldCard(state, targetRef.playerId, targetCard, targetRef.zone, targetRef.slotIndex, {
         playerId: pending.attackerPlayerId,
         card: attacker,
       });
-      if (atkPower > 0) {
-        applyOverflowDamage(state, pending.attackerPlayerId, attackerDef, targetRef.playerId, atkPower);
-      }
       continue;
     }
 

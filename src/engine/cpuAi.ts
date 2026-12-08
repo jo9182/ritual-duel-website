@@ -571,13 +571,7 @@ function chooseCombatPhaseAction(
     if (!targetDef || targetDef.type !== 'spirit') {
       // Never destroy a face-up False Gift sitting on the opponent's field — it's debuffing them!
       if (targetDef?.id === 'false-gift') return -50;
-      const atkPower = computeSpiritAttackBreakdown(view, cpuId, attacker, 'summon', {
-        playerId: ref.playerId,
-        card: targetCard,
-        zone: ref.zone,
-        role: 'attacker',
-      }).finalAttack;
-      return 7 + atkPower * 2 + (atkPower >= opp.fortitude ? 200 : 0); // Shatters card + deals overflow damage!
+      return 7; // Clearing opponent Magic or Land (no overflow damage; only face-up Spirits pass overflow)
     }
 
     const atkPower = computeSpiritAttackBreakdown(view, cpuId, attacker, 'summon', {
