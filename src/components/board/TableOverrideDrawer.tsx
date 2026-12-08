@@ -72,7 +72,7 @@ export const TableOverrideDrawer: React.FC<{
         <>
           {showDoodlePings && (
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-              {['🍄 Bold move', '👁️ Scry vibes', '🔥 Wu Xing math!', '💀 Abyss hungers'].map((d) => (
+              {['🍄 Bold move', "👁️ I'm Watching...", '🔥 FIREBALL!', '💀 Abyss hungers'].map((d) => (
                 <button
                   key={d}
                   className="ink-btn ink-btn-ghost"

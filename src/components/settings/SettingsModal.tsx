@@ -161,7 +161,7 @@ export const SettingsModal: React.FC = () => {
             <span>
               <strong>Duel Doodle Pings</strong>
               <div style={{ fontSize: '0.84rem', color: 'var(--ink-sepia)' }}>
-                Quick-scribble reaction buttons in the Chronicle panel (🍄 Bold move, 👁️ Scry vibes, etc.).
+                Quick-scribble reaction buttons in the Chronicle panel (🍄 Bold move, 👁️ I&apos;m Watching..., 🔥 FIREBALL!, etc.).
               </div>
             </span>
           </label>
