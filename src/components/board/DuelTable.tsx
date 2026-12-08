@@ -6,6 +6,7 @@ import { cardHasLore } from '../../engine/elements';
 import {
   computeSpiritAttackBreakdown,
   getActivePlayerId,
+  getAvailableAttackTraps,
   getAvailableBlockers,
   getEffectiveCardLevel,
   getEffectiveDissipation,
@@ -82,6 +83,11 @@ export const DuelTable: React.FC = () => {
     if (!awaitingMyBlock || !viewState.pendingCombat) return [];
     return getAvailableBlockers(viewState, viewState.pendingCombat.attackerPlayerId, viewState.pendingCombat.targets);
   }, [awaitingMyBlock, viewState]);
+  const myAttackTraps = useMemo(() => {
+    if (!awaitingMyBlock || !viewState.pendingCombat) return [];
+    return getAvailableAttackTraps(viewState, viewState.pendingCombat.targets);
+  }, [awaitingMyBlock, viewState]);
+  const [sinisterTrapId, setSinisterTrapId] = useState<string | null>(null);
 
   const clearSelection = () => {
     setSelectedHandId(null);
@@ -310,34 +316,130 @@ export const DuelTable: React.FC = () => {
 
           {/* Blocker Decision Banner */}
           {awaitingMyBlock && (
-            <div className="context-action-bar" style={{ background: '#fceee8' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Shield size={18} color="var(--wax-crimson)" />
-                <strong>Opponent is attacking! Redirect the attack with a Blocker?</strong>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {myBlockers.map((b) => (
+            <div className="context-action-bar" style={{ background: '#fceee8', flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Shield size={18} color="var(--wax-crimson)" />
+                  <strong>Opponent is attacking! Respond with a Blocker or Trap?</strong>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {myBlockers.map((b) => (
+                    <button
+                      key={b.instanceId}
+                      className="ink-btn ink-btn-crimson"
+                      onClick={() => {
+                        setSinisterTrapId(null);
+                        dispatchGameAction({
+                          type: 'BLOCK_DECISION',
+                          acceptBlock: true,
+                          blockerInstanceId: b.instanceId,
+                        });
+                      }}
+                    >
+                      Block with {CARD_BY_ID[b.cardId]?.name}
+                    </button>
+                  ))}
+                  {myAttackTraps.map((t) => (
+                    <button
+                      key={t.card.instanceId}
+                      className="ink-btn ink-btn-primary"
+                      onClick={() =>
+                        setSinisterTrapId(sinisterTrapId === t.card.instanceId ? null : t.card.instanceId)
+                      }
+                    >
+                      🪤 Activate Sinister Table-Turn (R{t.slotIndex + 1})
+                    </button>
+                  ))}
                   <button
-                    key={b.instanceId}
-                    className="ink-btn ink-btn-crimson"
-                    onClick={() =>
-                      dispatchGameAction({
-                        type: 'BLOCK_DECISION',
-                        acceptBlock: true,
-                        blockerInstanceId: b.instanceId,
-                      })
-                    }
+                    className="ink-btn"
+                    onClick={() => {
+                      setSinisterTrapId(null);
+                      dispatchGameAction({ type: 'BLOCK_DECISION', acceptBlock: false });
+                    }}
                   >
-                    Block with {CARD_BY_ID[b.cardId]?.name}
+                    Decline
                   </button>
-                ))}
-                <button
-                  className="ink-btn"
-                  onClick={() => dispatchGameAction({ type: 'BLOCK_DECISION', acceptBlock: false })}
-                >
-                  Decline Block
-                </button>
+                </div>
               </div>
+
+              {sinisterTrapId && (
+                <div style={{ borderTop: '1px dashed var(--wax-crimson)', paddingTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="marginalia" style={{ color: 'var(--wax-crimson)', fontWeight: 700 }}>
+                    Choose new attack target:
+                  </span>
+                  {self.summonZone && !isHiddenCard(self.summonZone) && (
+                    <button
+                      className="ink-btn"
+                      style={{ fontSize: '0.8rem', padding: '3px 8px' }}
+                      onClick={() => {
+                        dispatchGameAction({
+                          type: 'BLOCK_DECISION',
+                          acceptBlock: false,
+                          sinisterTrapInstanceId: sinisterTrapId,
+                          redirectTarget: {
+                            playerId: selfId,
+                            zone: 'summon',
+                            instanceId: self.summonZone!.instanceId,
+                          },
+                        });
+                        setSinisterTrapId(null);
+                      }}
+                    >
+                      Your Summon ({CARD_BY_ID[self.summonZone.cardId]?.name})
+                    </button>
+                  )}
+                  {self.ritualZones.map((slot, idx) =>
+                    slot && slot.instanceId !== sinisterTrapId ? (
+                      <button
+                        key={slot.instanceId}
+                        className="ink-btn"
+                        style={{ fontSize: '0.8rem', padding: '3px 8px' }}
+                        onClick={() => {
+                          dispatchGameAction({
+                            type: 'BLOCK_DECISION',
+                            acceptBlock: false,
+                            sinisterTrapInstanceId: sinisterTrapId,
+                            redirectTarget: {
+                              playerId: selfId,
+                              zone: 'ritual',
+                              slotIndex: idx,
+                              instanceId: slot.instanceId,
+                            },
+                          });
+                          setSinisterTrapId(null);
+                        }}
+                      >
+                        Your R{idx + 1} ({!isHiddenCard(slot) ? CARD_BY_ID[slot.cardId]?.name : 'Set Card'})
+                      </button>
+                    ) : null
+                  )}
+                  {opp.ritualZones.map((slot, idx) =>
+                    slot ? (
+                      <button
+                        key={slot.instanceId}
+                        className="ink-btn"
+                        style={{ fontSize: '0.8rem', padding: '3px 8px' }}
+                        onClick={() => {
+                          dispatchGameAction({
+                            type: 'BLOCK_DECISION',
+                            acceptBlock: false,
+                            sinisterTrapInstanceId: sinisterTrapId,
+                            redirectTarget: {
+                              playerId: oppId,
+                              zone: 'ritual',
+                              slotIndex: idx,
+                              instanceId: slot.instanceId,
+                            },
+                          });
+                          setSinisterTrapId(null);
+                        }}
+                      >
+                        Opp R{idx + 1} ({!isHiddenCard(slot) ? CARD_BY_ID[slot.cardId]?.name : 'Set Card'})
+                      </button>
+                    ) : null
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -400,14 +502,14 @@ export const DuelTable: React.FC = () => {
                 <svg className="pentagram-svg-bg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                   <circle cx="50" cy="50" r="43" fill="rgba(160,113,36,0.03)" stroke="rgba(43,35,27,0.42)" strokeWidth="0.6" />
                   <polygon
-                    points="50,85 27,17 85,61 15,61 73,17"
+                    points="50,15 73,83 15,39 85,39 27,83"
                     fill="rgba(143,35,27,0.035)"
                     stroke="rgba(43,35,27,0.58)"
                     strokeWidth="0.85"
                     strokeLinejoin="round"
                   />
                   <polygon
-                    points="50,85 15,61 27,17 73,17 85,61"
+                    points="50,15 85,39 73,83 27,83 15,39"
                     fill="none"
                     stroke="rgba(43,35,27,0.24)"
                     strokeWidth="0.45"
@@ -460,13 +562,13 @@ export const DuelTable: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Opponent 5 Pentagram Ritual Zones (mirrored) */}
+                {/* Opponent 5 Pentagram Ritual Zones (flipped opposite to local player) */}
                 {[
-                  { x: 50, y: 85, label: 'R1' },
-                  { x: 15, y: 61, label: 'R2' },
-                  { x: 27, y: 17, label: 'R3' },
-                  { x: 73, y: 17, label: 'R4' },
-                  { x: 85, y: 61, label: 'R5' },
+                  { x: 50, y: 15, label: 'R1' },
+                  { x: 85, y: 39, label: 'R2' },
+                  { x: 73, y: 83, label: 'R3' },
+                  { x: 27, y: 83, label: 'R4' },
+                  { x: 15, y: 39, label: 'R5' },
                 ].map((pt, idx) => {
                   const slot = opp.ritualZones[idx];
                   const isTarget = slot ? legalAttackTargets.some((t) => t.instanceId === slot.instanceId) : false;
@@ -847,12 +949,14 @@ export const DuelTable: React.FC = () => {
                 </>
               )}
 
-              {/* Card Activated Ability Controls */}
-              {isMyTurn &&
-                viewState.phase === 'LAY' &&
-                activeFieldCardForAbility &&
+              {/* Card Activated Ability Controls (Dyzamite & Bath of Blood usable at ANY time!) */}
+              {activeFieldCardForAbility &&
                 ABILITY_IDS.has(activeFieldCardForAbility.def.id) &&
-                !activeFieldCardForAbility.card.usedAbilityThisTurn && (
+                !activeFieldCardForAbility.card.usedAbilityThisTurn &&
+                (activeFieldCardForAbility.def.id === 'dyzamite' ||
+                activeFieldCardForAbility.def.id === 'bath-of-blood'
+                  ? PHASES.includes(viewState.phase)
+                  : isMyTurn && viewState.phase === 'LAY') && (
                   <div style={{ width: '100%', borderTop: '1px dashed var(--ink-hairline)', paddingTop: 6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     <span className="marginalia">Card Ability:</span>
                     {activeFieldCardForAbility.def.id === 'avatar-of-xibalba' ? (
@@ -1418,6 +1522,21 @@ export const DuelTable: React.FC = () => {
               })()}
             </div>
           </div>
+        </div>
+      )}
+      {/* Bottom-Right Floating Phase Advance Button (always easy to reach!) */}
+      {canAdvance && (
+        <div className="floating-phase-dock no-print">
+          <button
+            className="ink-btn ink-btn-crimson floating-phase-btn"
+            onClick={() => {
+              clearSelection();
+              setDissipationSelection([]);
+              dispatchGameAction({ type: 'ADVANCE_PHASE' });
+            }}
+          >
+            {advanceLabel()} <ArrowRight size={17} />
+          </button>
         </div>
       )}
     </div>

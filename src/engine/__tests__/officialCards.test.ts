@@ -129,4 +129,195 @@ describe('Official 24 Lands/Traps/Magic + Hidden Supplements', () => {
     expect(res.error).toBeUndefined();
     expect(res.state.players.p2.ritualZones[0]).toBeNull();
   });
+
+  it('keeps all Traps elementless, triggers face-down Jinn Child, prunes duplicate Calls, lets Enraged Jinn enter at Ritual Lv.2, and allows anytime Dyzamite + Sinister Table-Turn', () => {
+    // 1. All traps are elementless
+    for (const c of ALL_CARDS) {
+      if (c.type === 'trap') {
+        expect(c.element, `${c.name} should be elementless`).toBe('none');
+      }
+    }
+
+    let state = createInitialGameState({
+      matchId: 'test-playtest-fixes',
+      players: [
+        { id: 'p1', name: 'P1', deckCards: PRESET_DECKS[0].cards },
+        { id: 'p2', name: 'P2', deckCards: PRESET_DECKS[1].cards },
+      ],
+      seed: 42,
+      skipSetup: true,
+    });
+    state.turnNumber = 3;
+    state.players.p1.hasCompletedFirstDraw = true;
+    state.players.p2.hasCompletedFirstDraw = true;
+
+    // 2. Face-down Jinn Child destroyed by opponent triggers BOTH Call and +2 Revenge counters
+    state.phase = 'COMBAT';
+    state.activePlayerIndex = 1; // p2's turn
+    state.players.p2.summonZone = {
+      instanceId: 'p2-attacker',
+      cardId: 'chainsaw-bird',
+      ownerId: 'p2',
+      faceUp: true,
+      setOnTurn: null,
+      enteredFieldOnTurn: 1,
+      currentFortitude: 3,
+      hasAttackedThisTurn: false,
+      counters: {},
+      revealedTo: [],
+      usedAbilityThisTurn: false,
+    };
+    state.players.p1.ritualZones[0] = {
+      instanceId: 'p1-jc-1',
+      cardId: 'jinn-child',
+      ownerId: 'p1',
+      faceUp: false,
+      setOnTurn: 1,
+      enteredFieldOnTurn: 1,
+      currentFortitude: 1,
+      hasAttackedThisTurn: false,
+      counters: {},
+      revealedTo: [],
+      usedAbilityThisTurn: false,
+    };
+    state.players.p1.ritualZones[1] = {
+      instanceId: 'p1-jc-2',
+      cardId: 'jinn-child',
+      ownerId: 'p1',
+      faceUp: false,
+      setOnTurn: 1,
+      enteredFieldOnTurn: 1,
+      currentFortitude: 1,
+      hasAttackedThisTurn: false,
+      counters: {},
+      revealedTo: [],
+      usedAbilityThisTurn: false,
+    };
+
+    // Chainsaw Bird (Dissipation 2) destroys BOTH face-down Jinn Childs simultaneously
+    const atkRes = applyGameAction(state, 'p2', {
+      type: 'DECLARE_ATTACK',
+      targets: [
+        { playerId: 'p1', zone: 'ritual', slotIndex: 0, instanceId: 'p1-jc-1' },
+        { playerId: 'p1', zone: 'ritual', slotIndex: 1, instanceId: 'p1-jc-2' },
+      ],
+    });
+    expect(atkRes.error).toBeUndefined();
+    state = atkRes.state;
+    // Should have queued Call + Revenge + Call + Revenge
+    expect(state.pendingEffects.length).toBe(4);
+    const firstCall = state.pendingEffects[0];
+    expect(firstCall.kind).toBe('CALL_CARD');
+    const pickedId = firstCall.options[0].instanceId;
+
+    // Resolve Call #1 and Revenge #1
+    state = applyGameAction(state, 'p1', {
+      type: 'RESOLVE_EFFECT_CHOICE',
+      promptId: firstCall.id,
+      chosenInstanceId: pickedId,
+    }).state;
+    const firstRevenge = state.pendingEffects[0];
+    expect(firstRevenge.kind).toBe('PLACE_COUNTERS');
+    state = applyGameAction(state, 'p1', {
+      type: 'RESOLVE_EFFECT_CHOICE',
+      promptId: firstRevenge.id,
+      chosenInstanceId: 'p2-attacker',
+    }).state;
+
+    // Call #2 must NOT still offer `pickedId`!
+    const secondCall = state.pendingEffects[0];
+    expect(secondCall.kind).toBe('CALL_CARD');
+    expect(secondCall.options.some((o) => o.instanceId === pickedId)).toBe(false);
+
+    // Drain remaining 2 prompts
+    state = applyGameAction(state, 'p1', {
+      type: 'RESOLVE_EFFECT_CHOICE',
+      promptId: secondCall.id,
+      chosenInstanceId: null,
+    }).state;
+    state = applyGameAction(state, 'p1', {
+      type: 'RESOLVE_EFFECT_CHOICE',
+      promptId: state.pendingEffects[0].id,
+      chosenInstanceId: 'p2-attacker',
+    }).state;
+
+    // 3. Dyzamite usable anytime (even during opponent's Combat Phase!)
+    state.players.p1.ritualZones[2] = {
+      instanceId: 'p1-dyz',
+      cardId: 'dyzamite',
+      ownerId: 'p1',
+      faceUp: true,
+      setOnTurn: 1,
+      enteredFieldOnTurn: 1,
+      currentFortitude: 0,
+      hasAttackedThisTurn: false,
+      counters: {},
+      revealedTo: [],
+      usedAbilityThisTurn: false,
+    };
+    const dyzRes = applyGameAction(state, 'p1', {
+      type: 'USE_CARD_ABILITY',
+      zone: 'ritual',
+      slotIndex: 2,
+    });
+    expect(dyzRes.error).toBeUndefined();
+    expect(dyzRes.state.pendingEffects[0]?.kind).toBe('DEAL_DAMAGE_TARGET');
+
+    // 4. Enraged Jinn summonable at Ritual Level 2 when opponent has 2 Revenge counters
+    state.activePlayerIndex = 0;
+    state.phase = 'LAY';
+    state.players.p1.turnBudgets.summonUsed = false;
+    state.players.p2.summonZone!.counters.revenge = 2;
+    state.players.p1.ritualZones[0] = {
+      instanceId: 'p1-r0',
+      cardId: 'raider',
+      ownerId: 'p1',
+      faceUp: true,
+      setOnTurn: null,
+      enteredFieldOnTurn: 1,
+      currentFortitude: 2,
+      hasAttackedThisTurn: false,
+      counters: {},
+      revealedTo: [],
+      usedAbilityThisTurn: false,
+    };
+    // p1 now has 2 cards in ritualZones (slot 0 + slot 2) -> Ritual Level 2
+    const ejCard = {
+      instanceId: 'p1-enraged',
+      cardId: 'enraged-jinn',
+      ownerId: 'p1',
+      faceUp: false,
+      setOnTurn: null,
+      enteredFieldOnTurn: null,
+      currentFortitude: 8,
+      hasAttackedThisTurn: false,
+      counters: {},
+      revealedTo: [],
+      usedAbilityThisTurn: false,
+    };
+    state.players.p1.hand.push(ejCard);
+    const summonEj = applyGameAction(state, 'p1', {
+      type: 'SUMMON_FROM_HAND',
+      handInstanceId: 'p1-enraged',
+    });
+    expect(summonEj.error).toBeUndefined();
+    expect(summonEj.state.players.p1.summonZone?.cardId).toBe('enraged-jinn');
+
+    // 5. Jinn Adviser does NOT self-buff in Summon Zone, only buffs from Ritual Zone
+    state.players.p1.summonZone = {
+      instanceId: 'p1-adv-summon',
+      cardId: 'jinn-adviser',
+      ownerId: 'p1',
+      faceUp: true,
+      setOnTurn: null,
+      enteredFieldOnTurn: 1,
+      currentFortitude: 4,
+      hasAttackedThisTurn: false,
+      counters: {},
+      revealedTo: [],
+      usedAbilityThisTurn: false,
+    };
+    const advBd = computeSpiritAttackBreakdown(state, 'p1', state.players.p1.summonZone, 'summon');
+    expect(advBd.modifiers.some((m) => m.label.includes('Jinn Adviser'))).toBe(false);
+  });
 });

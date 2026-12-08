@@ -56,6 +56,20 @@
   flex: 1;
 }
 
+/* Bottom-right quick phase advance dock */
+.floating-phase-dock {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 1.25rem;
+  z-index: 820;
+}
+
+.floating-phase-btn {
+  padding: 0.7rem 1.25rem;
+  font-size: 0.98rem;
+  box-shadow: 3px 4px 0 var(--ink-black), 0 8px 22px rgba(25, 21, 17, 0.35);
+}
+
 @media (max-width: 1120px) {
   .duel-main-grid {
     grid-template-columns: minmax(0, 1fr);

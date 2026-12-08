@@ -12,13 +12,14 @@ import { CardBack, RitualCard } from '../card/RitualCard';
 
 /**
  * Coordinates (in %) for the 5 pentagram Ritual Zones around the center Summon Zone.
+ * Flipped upside-down from the player's perspective (1 point down, 2 points up).
  */
 const PENTAGRAM_COORDS: { x: number; y: number; label: string }[] = [
-  { x: 50, y: 15, label: 'Ritual I' },
-  { x: 85, y: 39, label: 'Ritual II' },
-  { x: 73, y: 83, label: 'Ritual III' },
-  { x: 27, y: 83, label: 'Ritual IV' },
-  { x: 15, y: 39, label: 'Ritual V' },
+  { x: 50, y: 85, label: 'Ritual I' },
+  { x: 15, y: 61, label: 'Ritual II' },
+  { x: 27, y: 17, label: 'Ritual III' },
+  { x: 73, y: 17, label: 'Ritual IV' },
+  { x: 85, y: 61, label: 'Ritual V' },
 ];
 
 const SUMMON_COORD = { x: 50, y: 50 };
@@ -123,9 +124,9 @@ export const PentagramField: React.FC<PentagramFieldProps> = ({
             strokeWidth="0.4"
             strokeDasharray="1.8 1.3"
           />
-          {/* Bold Pentagram star strokes connecting the 5 Ritual Zone corners */}
+          {/* Bold Pentagram star strokes connecting the 5 Ritual Zone corners (upside-down for player) */}
           <polygon
-            points="50,15 73,83 15,39 85,39 27,83"
+            points="50,85 27,17 85,61 15,61 73,17"
             fill="rgba(143, 35, 27, 0.04)"
             stroke="rgba(43, 35, 27, 0.62)"
             strokeWidth="0.85"
@@ -133,7 +134,7 @@ export const PentagramField: React.FC<PentagramFieldProps> = ({
           />
           {/* Pentagon outer ring */}
           <polygon
-            points="50,15 85,39 73,83 27,83 15,39"
+            points="50,85 15,61 27,17 73,17 85,61"
             fill="none"
             stroke="rgba(43, 35, 27, 0.28)"
             strokeWidth="0.45"

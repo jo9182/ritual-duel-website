@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { CARD_BY_ID } from '../../data/cardLoader';
 import { computeSpiritAttackBreakdown } from '../../engine/queries';
-import { GameAction, isHiddenCard, PlayerId, PlayerViewState } from '../../engine/state';
+import { CardInstance, GameAction, isHiddenCard, PlayerId, PlayerViewState } from '../../engine/state';
 import { useGameStore } from '../../store/gameStore';
 import { WuXingWheel } from '../ink/WuXingWheel';
 
@@ -15,6 +15,8 @@ export const TableOverrideDrawer: React.FC<{
   const showDoodlePings = useGameStore((s) => s.settings.showDoodlePings);
   const [tab, setTab] = useState<'log' | 'elements' | 'override'>('log');
   const [noteText, setNoteText] = useState('');
+  const [chatText, setChatText] = useState('');
+  const [selectedMoveKey, setSelectedMoveKey] = useState<string>('');
 
   const self = viewState.players[selfId];
   const opp = viewState.players[oppId];
@@ -53,6 +55,40 @@ export const TableOverrideDrawer: React.FC<{
 
   const [selectedTargetKey, setSelectedTargetKey] = useState<string>('');
   const selectedField = allFieldCards.find((f) => `${f.ownerId}:${f.card.instanceId}` === selectedTargetKey) ?? allFieldCards[0];
+
+  const allOffFieldCards = [
+    ...self.hand
+      .filter((c): c is CardInstance => !isHiddenCard(c))
+      .map((c) => ({
+        ownerId: selfId,
+        label: `Hand: ${CARD_BY_ID[c.cardId]?.name ?? c.cardId}`,
+        card: c,
+      })),
+    ...self.cemetery.map((c) => ({
+      ownerId: selfId,
+      label: `Cemetery: ${CARD_BY_ID[c.cardId]?.name ?? c.cardId}`,
+      card: c,
+    })),
+    ...self.abyss.map((c) => ({
+      ownerId: selfId,
+      label: `Abyss: ${CARD_BY_ID[c.cardId]?.name ?? c.cardId}`,
+      card: c,
+    })),
+    ...self.deck.map((c) => ({
+      ownerId: selfId,
+      label: `Deck: ${CARD_BY_ID[c.cardId]?.name ?? c.cardId}`,
+      card: c,
+    })),
+  ];
+  const selectedOffField =
+    allOffFieldCards.find((f) => `${f.ownerId}:${f.card.instanceId}` === selectedMoveKey) ?? allOffFieldCards[0];
+
+  const handleSendChat = () => {
+    const trimmed = chatText.trim();
+    if (!trimmed) return;
+    sendPing(`💬 ${trimmed}`);
+    setChatText('');
+  };
 
   return (
     <aside className="parchment-sheet side-folio">
@@ -94,6 +130,28 @@ export const TableOverrideDrawer: React.FC<{
                 {entry.text}
               </div>
             ))}
+          </div>
+
+          {/* Built-in Duelist Chat */}
+          <div style={{ display: 'flex', gap: 4, borderTop: '1px solid var(--ink-hairline)', paddingTop: 6 }}>
+            <input
+              className="ink-input"
+              style={{ flex: 1, minWidth: 0, fontSize: '0.84rem', padding: '0.32rem 0.5rem' }}
+              placeholder="Chat with opponent..."
+              value={chatText}
+              onChange={(e) => setChatText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSendChat();
+              }}
+            />
+            <button
+              className="ink-btn ink-btn-primary"
+              style={{ padding: '0.3rem 0.65rem', fontSize: '0.8rem' }}
+              disabled={!chatText.trim()}
+              onClick={handleSendChat}
+            >
+              Send
+            </button>
           </div>
         </>
       )}
@@ -330,6 +388,93 @@ export const TableOverrideDrawer: React.FC<{
                       }
                     >
                       → Hand
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Move Card from Hand / Deck / Cemetery / Abyss -> Straight to Field */}
+          <div style={{ padding: '0.55rem', border: '1px solid var(--ink-hairline)', borderRadius: 4, background: 'rgba(255,250,238,0.6)' }}>
+            <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.8rem' }}>HAND / PILES → FIELD</strong>
+            {allOffFieldCards.length === 0 ? (
+              <div className="marginalia" style={{ marginTop: 4 }}>No off-field cards available.</div>
+            ) : (
+              <>
+                <select
+                  className="ink-input"
+                  style={{ width: '100%', fontSize: '0.82rem', marginTop: 5 }}
+                  value={selectedOffField ? `${selectedOffField.ownerId}:${selectedOffField.card.instanceId}` : ''}
+                  onChange={(e) => setSelectedMoveKey(e.target.value)}
+                >
+                  {allOffFieldCards.map((f) => (
+                    <option key={`${f.ownerId}:${f.card.instanceId}`} value={`${f.ownerId}:${f.card.instanceId}`}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+                {selectedOffField && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                    <button
+                      className="ink-btn ink-btn-crimson"
+                      style={{ padding: '2px 7px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_MOVE_CARD',
+                          ownerId: selectedOffField.ownerId,
+                          instanceId: selectedOffField.card.instanceId,
+                          toZone: 'summon',
+                          faceUp: true,
+                        })
+                      }
+                    >
+                      → Summon Zone
+                    </button>
+                    <button
+                      className="ink-btn ink-btn-primary"
+                      style={{ padding: '2px 7px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_MOVE_CARD',
+                          ownerId: selectedOffField.ownerId,
+                          instanceId: selectedOffField.card.instanceId,
+                          toZone: 'ritual',
+                          faceUp: true,
+                        })
+                      }
+                    >
+                      → Ritual (Face-Up)
+                    </button>
+                    <button
+                      className="ink-btn"
+                      style={{ padding: '2px 7px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_MOVE_CARD',
+                          ownerId: selectedOffField.ownerId,
+                          instanceId: selectedOffField.card.instanceId,
+                          toZone: 'ritual',
+                          faceUp: false,
+                        })
+                      }
+                    >
+                      → Ritual (Set)
+                    </button>
+                    <button
+                      className="ink-btn"
+                      style={{ padding: '2px 7px', fontSize: '0.75rem' }}
+                      onClick={() =>
+                        dispatch({
+                          type: 'OVERRIDE_MOVE_CARD',
+                          ownerId: selectedOffField.ownerId,
+                          instanceId: selectedOffField.card.instanceId,
+                          toZone: 'land',
+                          faceUp: true,
+                        })
+                      }
+                    >
+                      → Land Zone
                     </button>
                   </div>
                 )}

@@ -4,6 +4,7 @@ import {
   canActivateActionElement,
   computeSpiritAttackBreakdown,
   getActivePlayerId,
+  getAvailableAttackTraps,
   getAvailableBlockers,
   getEffectiveCardLevel,
   getEffectiveDissipation,
@@ -528,8 +529,8 @@ function destroyFieldCard(
     resolveTrapOnDestruction(state, ownerId, card, def, killer);
   }
 
-  // Trigger Jinn Child on destruction
-  if (def?.id === 'jinn-child') {
+  // Trigger Jinn Child when destroyed by opponent (even face down!)
+  if (def?.id === 'jinn-child' && killer && killer.playerId !== ownerId) {
     const jinnOptions: EffectChoiceOption[] = owner.deck
       .filter((c) => {
         const d = CARD_BY_ID[c.cardId];
@@ -548,9 +549,10 @@ function destroyFieldCard(
         playerId: ownerId,
         sourceCardId: def.id,
         sourceCardName: def.name,
+        keywordTag: 'Call',
         title: 'Jinn Child Triggered — Call a Jinn!',
         description:
-          'Jinn Child was destroyed! Choose a LV.3 or lower Jinn from your deck to Call to your hand (your deck will shuffle).',
+          'Jinn Child was destroyed by your opponent! Choose a LV.3 or lower Jinn from your deck to Call to your hand (your deck will shuffle).',
         options: jinnOptions,
         allowSkip: true,
       });
@@ -558,23 +560,22 @@ function destroyFieldCard(
       addLog(state, `Jinn Child triggered, but no LV.3 or lower Jinn remained in ${owner.name}'s deck.`, 'effect');
     }
 
-    if (wasFaceUp) {
-      const spiritTargets = getOpponentFieldSpiritOptions(state, ownerId);
-      if (spiritTargets.length > 0) {
-        enqueueEffect(state, {
-          kind: 'PLACE_COUNTERS',
-          playerId: ownerId,
-          sourceCardId: def.id,
-          sourceCardName: def.name,
-          title: 'Jinn Child Face-Up Destruction — Revenge!',
-          description:
-            'Jinn Child was destroyed face up! Choose an opponent’s Spirit to receive +2 Revenge counters.',
-          options: spiritTargets,
-          allowSkip: false,
-          counterName: 'revenge',
-          counterAmount: 2,
-        });
-      }
+    const spiritTargets = getOpponentFieldSpiritOptions(state, ownerId);
+    if (spiritTargets.length > 0) {
+      enqueueEffect(state, {
+        kind: 'PLACE_COUNTERS',
+        playerId: ownerId,
+        sourceCardId: def.id,
+        sourceCardName: def.name,
+        keywordTag: 'Destruction',
+        title: 'Jinn Child Destroyed — Place Revenge Counters!',
+        description:
+          'Jinn Child was destroyed by your opponent! Choose an opponent’s Spirit to receive +2 Revenge counters.',
+        options: spiritTargets,
+        allowSkip: false,
+        counterName: 'revenge',
+        counterAmount: 2,
+      });
     }
   }
 
@@ -1951,6 +1952,42 @@ export function applyGameAction(
         'effect'
       );
     }
+
+    // Prune any queued prompts whose card options were already removed (e.g., two simultaneous Call triggers!)
+    while (state.pendingEffects.length > 0) {
+      const next = state.pendingEffects[0];
+      const p = state.players[next.playerId];
+      if (!p) break;
+      if (next.kind === 'CALL_CARD' || next.kind === 'SEND_DECK_TO_CEMETERY') {
+        const liveIds = new Set(p.deck.map((c) => c.instanceId));
+        next.options = next.options.filter((o) => liveIds.has(o.instanceId));
+      } else if (next.kind === 'RECALL_CARD') {
+        const liveIds = new Set(p.cemetery.map((c) => c.instanceId));
+        next.options = next.options.filter((o) => liveIds.has(o.instanceId));
+      } else if (next.kind === 'DREDGE_CARD') {
+        const liveIds = new Set(p.abyss.map((c) => c.instanceId));
+        next.options = next.options.filter((o) => liveIds.has(o.instanceId));
+      } else if (next.kind === 'FETCH_LAND_ANYWHERE') {
+        const liveIds = new Set([
+          ...p.deck.map((c) => c.instanceId),
+          ...p.cemetery.map((c) => c.instanceId),
+          ...p.abyss.map((c) => c.instanceId),
+        ]);
+        next.options = next.options.filter((o) => liveIds.has(o.instanceId));
+      } else if (next.kind === 'PLACE_COUNTERS' || next.kind === 'DEAL_DAMAGE_TARGET') {
+        next.options = next.options.filter((o) => {
+          const own = state.players[o.ownerId];
+          return own && findCardAnywhere(own, o.instanceId) !== null;
+        });
+      }
+      if (next.options.length === 0) {
+        state.pendingEffects.shift();
+        addLog(state, `${next.sourceCardName}: no remaining valid targets.`, 'effect');
+        continue;
+      }
+      break;
+    }
+
     return { state };
   }
 
@@ -1959,10 +1996,135 @@ export function applyGameAction(
     return { state: prevState, error: 'Resolve the triggered card effect prompt first.' };
   }
 
-  // Defender Blocker / Varney decision during Pending Combat
+  // Anytime abilities: Dyzamite & Bath of Blood can be activated in ANY live turn phase (even on opponent's turn!)
+  if (
+    action.type === 'USE_CARD_ABILITY' &&
+    ['DRAW', 'RESTORATION', 'LAY', 'COMBAT', 'END'].includes(state.phase)
+  ) {
+    const actor = state.players[actorId];
+    const anytimeCard =
+      action.zone === 'summon'
+        ? actor.summonZone
+        : action.slotIndex !== undefined
+          ? actor.ritualZones[action.slotIndex]
+          : null;
+    if (
+      anytimeCard &&
+      anytimeCard.faceUp &&
+      (anytimeCard.cardId === 'dyzamite' || anytimeCard.cardId === 'bath-of-blood')
+    ) {
+      if (anytimeCard.usedAbilityThisTurn) {
+        return { state: prevState, error: 'This card already used its ability this turn.' };
+      }
+      const def = CARD_BY_ID[anytimeCard.cardId];
+      if (def?.id === 'dyzamite') {
+        const targets: EffectChoiceOption[] = [];
+        for (const pid of state.turnOrder) {
+          const p = state.players[pid];
+          if (p.summonZone) {
+            targets.push({
+              instanceId: p.summonZone.instanceId,
+              cardId: p.summonZone.cardId,
+              ownerId: pid,
+              sublabel: `${p.name}'s Summon Zone`,
+            });
+          }
+          p.ritualZones.forEach((s, idx) => {
+            if (s && s.instanceId !== anytimeCard.instanceId) {
+              targets.push({
+                instanceId: s.instanceId,
+                cardId: s.cardId,
+                ownerId: pid,
+                slotIndex: idx,
+                sublabel: `${p.name}'s Ritual ${idx + 1}`,
+                isHiddenTarget: !s.faceUp && pid !== actorId,
+              });
+            }
+          });
+        }
+        if (targets.length === 0) {
+          return { state: prevState, error: 'No other cards on the field to target with Dyzamite.' };
+        }
+        anytimeCard.usedAbilityThisTurn = true;
+        enqueueEffect(state, {
+          kind: 'DEAL_DAMAGE_TARGET',
+          playerId: actorId,
+          sourceCardId: def.id,
+          sourceCardName: def.name,
+          title: 'Dyzamite — Deal 5 Damage!',
+          description: 'Choose any card in a Ritual or Summon Zone to deal 5 damage to, then destroy Dyzamite.',
+          options: targets,
+          allowSkip: true,
+          damageAmount: 5,
+          destroySourceAfter: true,
+          sourceInstanceId: anytimeCard.instanceId,
+          sourceZone: action.zone,
+          sourceSlotIndex: action.slotIndex,
+        });
+        return { state };
+      }
+      if (def?.id === 'bath-of-blood') {
+        const summonDef = actor.summonZone ? CARD_BY_ID[actor.summonZone.cardId] : null;
+        if (!actor.summonZone || !summonDef || !cardHasLore(summonDef, 'Vampire')) {
+          return { state: prevState, error: 'Bath of Blood requires a Summoned Spirit with Vampire lore.' };
+        }
+        const ritualSpirits: EffectChoiceOption[] = [];
+        actor.ritualZones.forEach((s, idx) => {
+          if (s && CARD_BY_ID[s.cardId]?.type === 'spirit') {
+            ritualSpirits.push({
+              instanceId: s.instanceId,
+              cardId: s.cardId,
+              ownerId: actorId,
+              slotIndex: idx,
+              sublabel: `Tribute from Ritual ${idx + 1}`,
+            });
+          }
+        });
+        if (ritualSpirits.length === 0) {
+          return { state: prevState, error: 'No Spirit in your Ritual Zone to Tribute.' };
+        }
+        anytimeCard.usedAbilityThisTurn = true;
+        enqueueEffect(state, {
+          kind: 'TRIBUTE_HEAL_SUMMON',
+          playerId: actorId,
+          sourceCardId: def.id,
+          sourceCardName: def.name,
+          keywordTag: 'Tribute',
+          title: 'Bath of Blood — Tribute a Ritual Spirit!',
+          description: `Choose a Spirit in your Ritual Zone to Tribute and fully restore ${summonDef.name}'s Fortitude.`,
+          options: ritualSpirits,
+          allowSkip: true,
+        });
+        return { state };
+      }
+    }
+  }
+
+  // Defender Blocker / Varney / Sinister Table-Turn decision during Pending Combat
   if (action.type === 'BLOCK_DECISION') {
     if (!state.pendingCombat || state.pendingCombat.awaitingBlockDecisionFrom !== actorId) {
       return { state: prevState, error: 'Not awaiting a block decision from you.' };
+    }
+    if (action.sinisterTrapInstanceId && action.redirectTarget) {
+      const defPlayer = state.players[actorId];
+      const trapIdx = defPlayer.ritualZones.findIndex(
+        (s) => s !== null && s.instanceId === action.sinisterTrapInstanceId && !s.faceUp && s.cardId === 'sinister-table-turn'
+      );
+      if (trapIdx < 0) {
+        return { state: prevState, error: 'Sinister Table-Turn is not available to activate.' };
+      }
+      const trapCard = defPlayer.ritualZones[trapIdx]!;
+      trapCard.faceUp = true;
+      state.pendingCombat.targets = [action.redirectTarget];
+      addLog(
+        state,
+        `🪤 TRAP ACTIVATED: ${defPlayer.name} flips Sinister Table-Turn and switches the attack target!`,
+        'effect'
+      );
+      destroyFieldCard(state, actorId, trapCard, 'ritual', trapIdx);
+      state.pendingCombat.awaitingBlockDecisionFrom = null;
+      resolveCombat(state);
+      return { state };
     }
     if (action.acceptBlock && action.blockerInstanceId) {
       const validBlockers = getAvailableBlockers(
@@ -2129,8 +2291,12 @@ export function applyGameAction(
       addLog(state, `${player.name} plays ${def.name} face-up in Ritual Zone ${action.slotIndex + 1}.`, 'action');
       resolveOnEnterEffects(state, activeId, card);
 
-      // Action cards are destroyed after resolving
-      if (cardHasLore(def, 'Action') || cardHasKeyword(def, 'Action')) {
+      // Action cards are destroyed after resolving (except Jump'em which lasts until End Phase & Bath of Blood which stays face-up)
+      if (
+        (cardHasLore(def, 'Action') || cardHasKeyword(def, 'Action')) &&
+        def.id !== 'jump-em' &&
+        def.id !== 'bath-of-blood'
+      ) {
         destroyFieldCard(state, activeId, card, 'ritual', action.slotIndex);
       }
       return { state };
@@ -2716,17 +2882,19 @@ export function applyGameAction(
       }
 
       const blockers = getAvailableBlockers(state, activeId, action.targets);
+      const attackTraps = getAvailableAttackTraps(state, action.targets);
+      const hasDefenseResponse = blockers.length > 0 || attackTraps.length > 0;
       state.pendingCombat = {
         attackerPlayerId: activeId,
         attackerInstanceId: attacker.instanceId,
         targets: action.targets,
-        awaitingBlockDecisionFrom: blockers.length > 0 ? action.targets[0].playerId : null,
+        awaitingBlockDecisionFrom: hasDefenseResponse ? action.targets[0].playerId : null,
       };
 
-      if (blockers.length > 0) {
+      if (hasDefenseResponse) {
         addLog(
           state,
-          `${attackerDef.name} declares an attack! Waiting for ${state.players[action.targets[0].playerId].name} to decide on blocking.`,
+          `${attackerDef.name} declares an attack! Waiting for ${state.players[action.targets[0].playerId].name} to respond.`,
           'combat'
         );
         return { state };
@@ -2785,7 +2953,10 @@ function applyOverrideAction(
         return { state };
       } else if (action.toZone === 'summon') {
         if (owner.summonZone) owner.hand.push(owner.summonZone);
-        card.faceUp = action.faceUp ?? true;
+        card.faceUp = true;
+        if (def?.type === 'spirit' && card.currentFortitude <= 0) {
+          card.currentFortitude = def.fortitude ?? 0;
+        }
         owner.summonZone = card;
       } else if (action.toZone === 'land') {
         if (owner.landZone) owner.cemetery.push(owner.landZone);
@@ -2798,6 +2969,9 @@ function applyOverrideAction(
             : owner.ritualZones.findIndex((s) => s === null);
         if (slot < 0) return { state: prevState, error: 'All 5 ritual zones are full.' };
         if (owner.ritualZones[slot]) owner.hand.push(owner.ritualZones[slot]!);
+        if (def?.type === 'spirit' && card.currentFortitude <= 0) {
+          card.currentFortitude = def.fortitude ?? 0;
+        }
         owner.ritualZones[slot] = card;
       }
 

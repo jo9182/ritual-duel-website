@@ -238,7 +238,13 @@ export type GameAction =
   | { type: 'SHIFT_CARD'; ritualSlotIndex: number }
   | { type: 'PLAY_LAND'; handInstanceId: string }
   | { type: 'DECLARE_ATTACK'; targets: CombatTargetRef[] }
-  | { type: 'BLOCK_DECISION'; acceptBlock: boolean; blockerInstanceId?: string }
+  | {
+      type: 'BLOCK_DECISION';
+      acceptBlock: boolean;
+      blockerInstanceId?: string;
+      sinisterTrapInstanceId?: string;
+      redirectTarget?: CombatTargetRef;
+    }
   | { type: 'RESOLVE_EFFECT_CHOICE'; promptId: string; chosenInstanceId: string | null }
   | { type: 'USE_CARD_ABILITY'; zone: 'summon' | 'ritual'; slotIndex?: number; payload?: Record<string, unknown> }
   | { type: 'CAST_PACT_VOTE'; nomineePlayerId: PlayerId }

@@ -154,6 +154,7 @@ export const CardForge: React.FC = () => {
     setDraft((prev) => ({
       ...prev,
       type: nextType,
+      element: nextType === 'trap' ? 'none' : prev.element,
       attack: nextType === 'spirit' ? prev.attack ?? 3 : undefined,
       fortitude: nextType === 'spirit' ? prev.fortitude ?? 2 : undefined,
     }));
@@ -429,29 +430,35 @@ export const CardForge: React.FC = () => {
                 <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.84rem', display: 'block', marginBottom: 6 }}>
                   ELEMENT (WU XING CYCLE)
                 </strong>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
-                  {([...CORE_ELEMENTS, 'none'] as Element[]).map((el) => {
-                    const meta = ELEMENT_META[el];
-                    const active = draft.element === el;
-                    return (
-                      <button
-                        key={el}
-                        type="button"
-                        className="ink-btn"
-                        onClick={() => updateDraft('element', el)}
-                        style={{
-                          padding: '0.35rem 0.75rem',
-                          borderColor: meta.color,
-                          background: active ? meta.color : 'var(--paper-cream)',
-                          color: active ? '#fbf6ea' : meta.color,
-                          boxShadow: active ? '2px 2px 0 var(--ink-black)' : 'none',
-                        }}
-                      >
-                        <ElementSigil element={el} size={15} /> {meta.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {draft.type === 'trap' ? (
+                  <div className="marginalia" style={{ fontSize: '0.88rem' }}>
+                    Traps never have an element (always Elementless).
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                    {([...CORE_ELEMENTS, 'none'] as Element[]).map((el) => {
+                      const meta = ELEMENT_META[el];
+                      const active = draft.element === el;
+                      return (
+                        <button
+                          key={el}
+                          type="button"
+                          className="ink-btn"
+                          onClick={() => updateDraft('element', el)}
+                          style={{
+                            padding: '0.35rem 0.75rem',
+                            borderColor: meta.color,
+                            background: active ? meta.color : 'var(--paper-cream)',
+                            color: active ? '#fbf6ea' : meta.color,
+                            boxShadow: active ? '2px 2px 0 var(--ink-black)' : 'none',
+                          }}
+                        >
+                          <ElementSigil element={el} size={15} /> {meta.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {draft.type === 'spirit' && (

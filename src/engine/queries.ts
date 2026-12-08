@@ -372,14 +372,13 @@ export function computeSpiritAttackBreakdown(
       }
     }
 
-    // 4. Jinn Adviser passive (+2 ATK to current Summoned Spirit while face-up on field)
+    // 4. Jinn Adviser passive ("As long as this card is face up in the ritual zone, your Summoned Spirit gains +2 attack.")
     let advisers = 0;
     for (const slot of player.ritualZones) {
       if (slot && !isHiddenCard(slot) && slot.faceUp && slot.cardId === 'jinn-adviser') {
         advisers += 1;
       }
     }
-    if (card.cardId === 'jinn-adviser') advisers += 1;
     if (advisers > 0) {
       modifiers.push({
         label: advisers > 1 ? `Jinn Adviser ×${advisers}` : 'Jinn Adviser',
@@ -623,4 +622,28 @@ export function getAvailableBlockers(
     }
   }
   return blockers;
+}
+
+/** Returns face-down Sinister Table-Turn traps that the defender can activate in response to a declared attack */
+export function getAvailableAttackTraps(
+  state: ReadableGameState,
+  targets: CombatTargetRef[]
+): { playerId: PlayerId; slotIndex: number; card: CardInstance }[] {
+  const result: { playerId: PlayerId; slotIndex: number; card: CardInstance }[] = [];
+  const defenderIds = new Set(targets.map((t) => t.playerId));
+  for (const defId of defenderIds) {
+    const defPlayer = state.players[defId];
+    defPlayer.ritualZones.forEach((slot, idx) => {
+      if (
+        slot &&
+        !isHiddenCard(slot) &&
+        !slot.faceUp &&
+        slot.cardId === 'sinister-table-turn' &&
+        slot.setOnTurn !== state.turnNumber
+      ) {
+        result.push({ playerId: defId, slotIndex: idx, card: slot });
+      }
+    });
+  }
+  return result;
 }
