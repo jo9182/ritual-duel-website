@@ -132,6 +132,10 @@ function choosePendingEffectOption(view: PlayerViewState, cpuId: PlayerId): Game
     const scoreOpt = (opt: typeof a, d: typeof da) => {
       if (!d) return 0;
       if (prompt.kind === 'PLACE_COUNTERS' || prompt.kind === 'DEAL_DAMAGE_TARGET') {
+        // Never waste damage clearing a False Gift that is debuffing the opponent!
+        if (prompt.kind === 'DEAL_DAMAGE_TARGET' && d.id === 'false-gift' && opt.ownerId !== cpuId) {
+          return -50;
+        }
         // Target opponent's strongest/highest-ATK Spirit (Summon Zone preferred), avoid hitting own cards
         const isEnemy = opt.ownerId !== cpuId ? 25 : -25;
         const isSummon = opt.sublabel?.includes('Summon') ? 10 : 0;
@@ -565,6 +569,8 @@ function chooseCombatPhaseAction(
 
     const targetDef = CARD_BY_ID[targetCard.cardId];
     if (!targetDef || targetDef.type !== 'spirit') {
+      // Never destroy a face-up False Gift sitting on the opponent's field — it's debuffing them!
+      if (targetDef?.id === 'false-gift') return -50;
       return 7; // Clearing opponent Magic or Land
     }
 
