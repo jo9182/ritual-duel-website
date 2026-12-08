@@ -322,4 +322,86 @@ describe('Official 24 Lands/Traps/Magic + Hidden Supplements', () => {
     const advBd = computeSpiritAttackBreakdown(state, 'p1', state.players.p1.summonZone, 'summon');
     expect(advBd.modifiers.some((m) => m.label.includes('Jinn Adviser'))).toBe(false);
   });
+
+  it('resolves Enraged Jinn level reduction while in the deck so Jinn Child can Call it when Revenge counters are on opponent field', () => {
+    const makeState = (oppRevenge: number) => {
+      const s = createInitialGameState({
+        matchId: `test-enraged-in-deck-${oppRevenge}`,
+        players: [
+          { id: 'p1', name: 'P1', deckCards: PRESET_DECKS[0].cards },
+          { id: 'p2', name: 'P2', deckCards: PRESET_DECKS[1].cards },
+        ],
+        seed: 99,
+        skipSetup: true,
+      });
+      s.turnNumber = 2;
+      s.activePlayerIndex = 1;
+      s.phase = 'COMBAT';
+      s.players.p1.hasCompletedFirstDraw = true;
+      s.players.p2.hasCompletedFirstDraw = true;
+      // Ensure Enraged Jinn is in p1's deck
+      if (!s.players.p1.deck.some((c) => c.cardId === 'enraged-jinn')) {
+        s.players.p1.deck.push({
+          instanceId: 'p1-enraged-deck',
+          cardId: 'enraged-jinn',
+          ownerId: 'p1',
+          faceUp: false,
+          setOnTurn: null,
+          enteredFieldOnTurn: null,
+          currentFortitude: 8,
+          hasAttackedThisTurn: false,
+          counters: {},
+          revealedTo: [],
+          usedAbilityThisTurn: false,
+        });
+      }
+      s.players.p2.summonZone = {
+        instanceId: 'p2-atk',
+        cardId: 'berry-the-bounty-hunter',
+        ownerId: 'p2',
+        faceUp: true,
+        setOnTurn: null,
+        enteredFieldOnTurn: 1,
+        currentFortitude: 6,
+        hasAttackedThisTurn: false,
+        counters: oppRevenge > 0 ? { revenge: oppRevenge } : {},
+        revealedTo: [],
+        usedAbilityThisTurn: false,
+      };
+      s.players.p1.ritualZones[0] = {
+        instanceId: 'p1-jc',
+        cardId: 'jinn-child',
+        ownerId: 'p1',
+        faceUp: false,
+        setOnTurn: 1,
+        enteredFieldOnTurn: 1,
+        currentFortitude: 1,
+        hasAttackedThisTurn: false,
+        counters: {},
+        revealedTo: [],
+        usedAbilityThisTurn: false,
+      };
+      return s;
+    };
+
+    // With 0 Revenge counters: Enraged Jinn is LV.4 -> NOT callable by Jinn Child
+    const res0 = applyGameAction(makeState(0), 'p2', {
+      type: 'DECLARE_ATTACK',
+      targets: [{ playerId: 'p1', zone: 'ritual', slotIndex: 0, instanceId: 'p1-jc' }],
+    });
+    const call0 = res0.state.pendingEffects.find((e) => e.kind === 'CALL_CARD');
+    expect(call0).toBeDefined();
+    expect(call0!.options.some((o) => o.cardId === 'enraged-jinn')).toBe(false);
+
+    // With 1+ Revenge counter on opponent's field: Enraged Jinn is LV.3 or lower in deck -> CALLABLE by Jinn Child!
+    const res1 = applyGameAction(makeState(1), 'p2', {
+      type: 'DECLARE_ATTACK',
+      targets: [{ playerId: 'p1', zone: 'ritual', slotIndex: 0, instanceId: 'p1-jc' }],
+    });
+    const call1 = res1.state.pendingEffects.find((e) => e.kind === 'CALL_CARD');
+    expect(call1).toBeDefined();
+    const enragedOpt = call1!.options.find((o) => o.cardId === 'enraged-jinn');
+    expect(enragedOpt).toBeDefined();
+    expect(enragedOpt?.sublabel).toBe('Lv.3 in Deck');
+  });
 });

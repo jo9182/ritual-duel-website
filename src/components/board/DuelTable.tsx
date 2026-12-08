@@ -1492,6 +1492,7 @@ export const DuelTable: React.FC = () => {
                       <RitualCard
                         card={def!}
                         scale="hand"
+                        effectiveLevel={getEffectiveCardLevel(viewState, opt.ownerId, def!)}
                         playable
                         onClick={() =>
                           dispatchGameAction({

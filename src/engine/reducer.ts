@@ -534,13 +534,13 @@ function destroyFieldCard(
     const jinnOptions: EffectChoiceOption[] = owner.deck
       .filter((c) => {
         const d = CARD_BY_ID[c.cardId];
-        return d && cardHasLore(d, 'Jinn') && d.level <= 3;
+        return d && cardHasLore(d, 'Jinn') && getEffectiveCardLevel(state, ownerId, d) <= 3;
       })
       .map((c) => ({
         instanceId: c.instanceId,
         cardId: c.cardId,
         ownerId,
-        sublabel: `Lv.${CARD_BY_ID[c.cardId]?.level} in Deck`,
+        sublabel: `Lv.${getEffectiveCardLevel(state, ownerId, CARD_BY_ID[c.cardId])} in Deck`,
       }));
 
     if (jinnOptions.length > 0) {
@@ -552,7 +552,7 @@ function destroyFieldCard(
         keywordTag: 'Call',
         title: 'Jinn Child Triggered — Call a Jinn!',
         description:
-          'Jinn Child was destroyed by your opponent! Choose a LV.3 or lower Jinn from your deck to Call to your hand (your deck will shuffle).',
+          'Jinn Child was destroyed by your opponent! Choose a LV.3 or lower Jinn from your deck to Call to your hand (your deck will shuffle). Enraged Jinn counts its reduced level here while Revenge counters are on the opponent\u2019s field.',
         options: jinnOptions,
         allowSkip: true,
       });
