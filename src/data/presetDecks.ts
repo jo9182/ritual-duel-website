@@ -3,7 +3,7 @@ import { DeckList } from '../types/card';
 export const PRESET_DECKS: DeckList[] = [
   {
     id: 'preset-jinn-pyre',
-    name: 'Jinn, Gunmen & Pyre',
+    name: 'The Jinn Deck',
     description:
       'Jonah’s physical Fire, Earth & Metal deck: Raider, Bessel, Ex-Office Worker, Suna, Jinn Child → Enraged Jinn, Berry, Phantom Gunman, Uzi, Pole Cannon, The Grape Box, Protective Candle, and Jump’em.',
     cards: {
@@ -27,7 +27,7 @@ export const PRESET_DECKS: DeckList[] = [
       'false-gift': 1,
       'sinister-table-turn': 1,
     },
-    updatedAt: 1733600002000,
+    updatedAt: 1733600003000,
   },
   {
     id: 'preset-worlds-end-beasts',
