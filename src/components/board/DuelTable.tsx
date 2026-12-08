@@ -2,12 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { ArrowRight, Dices, Eye, Flag, LogOut, RefreshCw, Scissors, Settings, Shield, Swords, X } from 'lucide-react';
 import { CARD_BY_ID } from '../../data/cardLoader';
 import { KEYWORD_GLOSSARY } from '../../data/keywords';
-import { cardHasLore, getKeywordValue } from '../../engine/elements';
+import { cardHasLore } from '../../engine/elements';
 import {
   computeSpiritAttackBreakdown,
   getActivePlayerId,
   getAvailableBlockers,
   getEffectiveCardLevel,
+  getEffectiveDissipation,
   getEffectiveElement,
   getLegalAttackTargets,
   getRitualLevel,
@@ -74,10 +75,7 @@ export const DuelTable: React.FC = () => {
 
   const selfSummonDef =
     self.summonZone && !isHiddenCard(self.summonZone) ? CARD_BY_ID[self.summonZone.cardId] : null;
-  const dissipationMax =
-    selfSummonDef && typeof getKeywordValue(selfSummonDef, 'Dissipation') === 'number'
-      ? (getKeywordValue(selfSummonDef, 'Dissipation') as number)
-      : 1;
+  const dissipationMax = selfSummonDef ? getEffectiveDissipation(self, selfSummonDef) : 1;
 
   const awaitingMyBlock = viewState.pendingCombat?.awaitingBlockDecisionFrom === selfId;
   const myBlockers = useMemo(() => {
@@ -188,6 +186,11 @@ export const DuelTable: React.FC = () => {
     'deep-one-harbinger',
     'our-lady-of-the-crimson-night',
     'avatar-of-xibalba',
+    'dyzamite',
+    'abyssal-lure',
+    'the-grape-box',
+    'bath-of-blood',
+    'recast',
   ]);
 
   const canAdvance =

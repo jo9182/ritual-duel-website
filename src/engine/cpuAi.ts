@@ -131,12 +131,24 @@ function choosePendingEffectOption(view: PlayerViewState, cpuId: PlayerId): Game
     const db = CARD_BY_ID[b.cardId];
     const scoreOpt = (opt: typeof a, d: typeof da) => {
       if (!d) return 0;
-      if (prompt.kind === 'PLACE_COUNTERS') {
-        // Put Revenge counters on opponent's strongest/highest-ATK Spirit (Summon Zone preferred)
+      if (prompt.kind === 'PLACE_COUNTERS' || prompt.kind === 'DEAL_DAMAGE_TARGET') {
+        // Target opponent's strongest/highest-ATK Spirit (Summon Zone preferred), avoid hitting own cards
+        const isEnemy = opt.ownerId !== cpuId ? 25 : -25;
         const isSummon = opt.sublabel?.includes('Summon') ? 10 : 0;
-        return isSummon + (d.attack ?? 0) * 1.5 + d.level * 2;
+        return isEnemy + isSummon + (d.attack ?? 0) * 1.5 + d.level * 2;
       }
-      if (prompt.kind === 'RECALL_CARD' || prompt.kind === 'DREDGE_CARD') {
+      if (prompt.kind === 'CURSE_ITEM_TARGET') {
+        return opt.ownerId !== cpuId ? 20 + d.level : -10;
+      }
+      if (prompt.kind === 'DISCARD_THEN_DREDGE' || prompt.kind === 'DISCARD_FOR_ELEMENT' || prompt.kind === 'TRIBUTE_HEAL_SUMMON') {
+        // Prefer discarding/tributing lowest-level card
+        return 10 - d.level * 2;
+      }
+      if (prompt.kind === 'SEND_DECK_TO_CEMETERY') {
+        // Favor sending Failed Vampire or high-value recall targets to cemetery
+        return d.id === 'failed-vampire' ? 20 : d.level;
+      }
+      if (prompt.kind === 'RECALL_CARD' || prompt.kind === 'DREDGE_CARD' || prompt.kind === 'FETCH_LAND_ANYWHERE') {
         // Favor Failed Vampire (auto-summons on Recall!) or high-value Spirits we can afford
         const failedBonus = d.id === 'failed-vampire' ? 12 : 0;
         const cost = prompt.fortitudeCostByInstance?.[opt.instanceId] ?? 0;

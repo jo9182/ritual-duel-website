@@ -59,6 +59,8 @@ export interface CardDefinition {
   art?: CardArtCrop;
   isPlaytestSupplement?: boolean;
   isCustom?: boolean;
+  /** Hidden from player-facing deckbuilder/catalog (kept in code for legacy decks, engine tokens, or archived supplements) */
+  hidden?: boolean;
 }
 
 export interface DeckList {

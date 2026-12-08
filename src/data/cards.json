@@ -383,6 +383,297 @@
     "art": { "filename": "Xibalba.jpg", "focalX": 43, "focalY": 0, "zoom": 133 }
   },
   {
+    "id": "edge-of-the-abyss",
+    "name": "Edge of the Abyss",
+    "type": "magic",
+    "level": 2,
+    "element": "water",
+    "keywords": [{ "id": "Land" }],
+    "effectText": "Place the top card from your deck into the Abyss and place your Abyss face down. During your Draw Phase, you may draw from the Abyss instead of your deck.",
+    "lore": ["Land"]
+  },
+  {
+    "id": "viral-forest",
+    "name": "Viral Forest",
+    "type": "magic",
+    "level": 2,
+    "element": "wood",
+    "keywords": [{ "id": "Land" }],
+    "effectText": "During Restoration Phase, create a \"Viral Forest\" token (1/3, cannot be moved) and place it in any Ritual Zone on the field.",
+    "quote": "The trees look hungry",
+    "quoteAuthor": "Unknown traveler",
+    "lore": ["Land", "NMB"],
+    "art": { "filename": "viral_forest.jpg", "focalX": 50, "focalY": 5 }
+  },
+  {
+    "id": "viral-forest-token",
+    "name": "Viral Forest Token",
+    "type": "spirit",
+    "level": 1,
+    "element": "wood",
+    "attack": 1,
+    "fortitude": 3,
+    "keywords": [],
+    "effectText": "Token created by Viral Forest. This card cannot be moved.",
+    "lore": ["Token", "NMB"],
+    "art": { "filename": "viral_forest.jpg", "focalX": 50, "focalY": 5 },
+    "hidden": true
+  },
+  {
+    "id": "spring-grass-field",
+    "name": "Spring-Grass Field",
+    "type": "magic",
+    "level": 3,
+    "element": "wood",
+    "keywords": [{ "id": "Land" }],
+    "effectText": "Whenever a card is moved on the field or a Summoned Spirit is moved to block, deal 2 damage to the spirit.",
+    "quote": "Watch where you step",
+    "quoteAuthor": "Unknown traveler",
+    "lore": ["Land"]
+  },
+  {
+    "id": "unhallowed-ground",
+    "name": "Unhallowed Ground",
+    "type": "magic",
+    "level": 5,
+    "element": "metal",
+    "keywords": [{ "id": "Land" }, { "id": "Recall" }],
+    "effectText": "When a Ghoul is sent to the cemetery, Recall that card.",
+    "quote": "Why must God blink?",
+    "quoteAuthor": "Sher",
+    "lore": ["Land"],
+    "art": { "filename": "leviathan.webp", "focalX": 50, "focalY": 50, "zoom": 50 }
+  },
+  {
+    "id": "false-gift",
+    "name": "False Gift",
+    "type": "trap",
+    "level": 3,
+    "element": "none",
+    "keywords": [{ "id": "Destruction" }],
+    "effectText": "Place this card in your opponent's ritual area if there is a free zone. This card is treated as having the opposing (degenerating) element and the level of the Summoned Spirit.",
+    "lore": ["Item"],
+    "art": { "filename": "False_gift.jpg" }
+  },
+  {
+    "id": "blackpowder-trap",
+    "name": "Blackpowder Trap",
+    "type": "trap",
+    "level": 4,
+    "element": "none",
+    "keywords": [{ "id": "Destruction" }],
+    "effectText": "Destroy the attacking spirit.",
+    "lore": ["Item"],
+    "art": { "filename": "blackpowder_trap.jpg" }
+  },
+  {
+    "id": "sinister-table-turn",
+    "name": "Sinister Table-Turn",
+    "type": "trap",
+    "level": 2,
+    "element": "none",
+    "keywords": [{ "id": "Destruction" }],
+    "effectText": "When an attack is declared, switch the attack target of the attack, then destroy this card.",
+    "lore": ["Event"],
+    "art": { "filename": "Turntable.jpg" }
+  },
+  {
+    "id": "possessed-pot",
+    "name": "Possessed Pot",
+    "type": "trap",
+    "level": 3,
+    "element": "none",
+    "keywords": [{ "id": "Destruction" }],
+    "effectText": "Deal 3 damage to the attacking spirit, then target an Item on the field; it gains \"Every Restoration Phase deal 5 damage to your Summoned Spirit.\"",
+    "lore": ["Item", "NMB"],
+    "art": { "filename": "posseser1.jpg" }
+  },
+  {
+    "id": "musket-trap",
+    "name": "Musket Trap",
+    "type": "trap",
+    "level": 2,
+    "element": "none",
+    "keywords": [{ "id": "Destruction" }],
+    "effectText": "Deal 5 damage to a spirit.",
+    "quote": "WHY WOULD YOU TRAP YOUR FRONT DOOR!!!",
+    "lore": ["Item", "Firearm"]
+  },
+  {
+    "id": "recall",
+    "name": "Recall",
+    "type": "magic",
+    "level": 3,
+    "element": "metal",
+    "keywords": [{ "id": "Action" }, { "id": "Recall" }],
+    "effectText": "Recall a card from the cemetery to your hand.",
+    "quote": "YES! That's what I forgot.",
+    "lore": ["Action"],
+    "art": { "filename": "Remember.jpg" }
+  },
+  {
+    "id": "forget",
+    "name": "Forget",
+    "type": "magic",
+    "level": 2,
+    "element": "water",
+    "keywords": [{ "id": "Action" }],
+    "effectText": "Send a card from your deck to the cemetery.",
+    "lore": ["Action"],
+    "art": { "filename": "Forget.jpg" }
+  },
+  {
+    "id": "face-of-fire",
+    "name": "Face of Fire",
+    "type": "magic",
+    "level": 1,
+    "element": "fire",
+    "keywords": [],
+    "effectText": "Your Summoned Spirit becomes Fire element. (If this effect contradicts another card, destroy the older card.)",
+    "lore": ["Fey", "Item"]
+  },
+  {
+    "id": "gift-of-the-three-eyed-tribe",
+    "name": "Gift of the Three-Eyed Tribe",
+    "type": "magic",
+    "level": 3,
+    "element": "water",
+    "keywords": [{ "id": "Call" }, { "id": "Recall" }, { "id": "Dredge" }],
+    "effectText": "Call, Recall, or Dredge a Land card, then destroy this card.",
+    "lore": ["Spell"],
+    "art": { "filename": "Gift_of_the_three-eyed_tribe.jpg" }
+  },
+  {
+    "id": "abyssal-lure",
+    "name": "Abyssal Lure",
+    "type": "magic",
+    "level": 3,
+    "element": "water",
+    "keywords": [{ "id": "Dredge" }],
+    "effectText": "Discard one card and Dredge (add from the Abyss to your hand) a spirit.",
+    "lore": ["Item"]
+  },
+  {
+    "id": "protective-candle",
+    "name": "Protective Candle",
+    "type": "magic",
+    "level": 2,
+    "element": "fire",
+    "keywords": [],
+    "effectText": "The opponent may only target this card for attacks.",
+    "quote": "While it cannot fully protect you, it will buy you time.",
+    "quoteAuthor": "Suna the Merchant",
+    "lore": ["Item"],
+    "art": { "filename": "Protective_candle.jpg", "focalX": 34, "focalY": 93 }
+  },
+  {
+    "id": "dyzamite",
+    "name": "Dyzamite",
+    "type": "magic",
+    "level": 3,
+    "element": "fire",
+    "keywords": [],
+    "effectText": "Once per turn, you may deal 5 damage to any card in the Ritual or Summon Zone, then destroy this card.",
+    "quote": "Here, catch!",
+    "lore": ["Item"],
+    "art": { "filename": "Dyzamite.jpg", "focalX": 31, "focalY": 100 }
+  },
+  {
+    "id": "uzi",
+    "name": "Uzi",
+    "type": "magic",
+    "level": 3,
+    "element": "fire",
+    "keywords": [{ "id": "Gear", "value": "Gunman" }, { "id": "Dissipation", "value": 2 }],
+    "effectText": "Gear[Gunman]: Give the equipped spirit Dissipation 2.",
+    "lore": ["Item", "Firearm"],
+    "art": { "filename": "Uzi.jpg" }
+  },
+  {
+    "id": "the-grape-box",
+    "name": "The Grape Box",
+    "type": "magic",
+    "level": 4,
+    "element": "metal",
+    "keywords": [{ "id": "Gear", "value": "Gunman" }],
+    "effectText": "Gear[Gunman]: You may discard a card and change this card to the discarded card's element for the turn.",
+    "quote": "It ain't pretty, but it gets the job done.",
+    "quoteAuthor": "PG",
+    "lore": ["Item", "Firearm"],
+    "art": { "filename": "Grapebox.jpg" }
+  },
+  {
+    "id": "pole-cannon",
+    "name": "Pole Cannon",
+    "type": "magic",
+    "level": 3,
+    "element": "metal",
+    "keywords": [{ "id": "Gear", "value": "Gunman" }],
+    "effectText": "Gear[Gunman] (your Summoned Gunman may attack with this card's element): Increase the equipped spirit's attack by 2.",
+    "lore": ["Item", "Firearm"],
+    "art": { "filename": "polecannon.jpg" }
+  },
+  {
+    "id": "truth-of-the-beasts",
+    "name": "Truth of the Beasts",
+    "type": "magic",
+    "level": 3,
+    "element": "wood",
+    "keywords": [{ "id": "Healing" }],
+    "effectText": "All spirits with NMB lore gain Healing (health is restored at every Restoration Phase).",
+    "quote": "This spell should bring your spirits a small step closer to the truth of the Nightmarish Beasts they derive from.",
+    "quoteAuthor": "VVinder",
+    "lore": ["Spell", "Draken"],
+    "art": { "filename": "Larks_work.jpg" }
+  },
+  {
+    "id": "open-information",
+    "name": "Open Information",
+    "type": "magic",
+    "level": 2,
+    "element": "earth",
+    "keywords": [{ "id": "Action" }, { "id": "Scry", "value": "X" }],
+    "effectText": "Show X set cards to your opponent, then Scry X (look at X opponent set cards).",
+    "quote": "No more lies!",
+    "lore": ["Action"],
+    "art": { "filename": "Open_info_Kuyl_Flangia.jpg", "focalX": 0, "focalY": 25, "zoom": 114 }
+  },
+  {
+    "id": "recast",
+    "name": "Recast",
+    "type": "magic",
+    "level": 2,
+    "element": "wood",
+    "keywords": [],
+    "effectText": "Activate the on-summon or activation effect of a face-up card.",
+    "quote": "Yeah, I'm not reciting that again.",
+    "quoteAuthor": "Chief W.O.T.H.T.",
+    "lore": ["Spell"],
+    "art": { "filename": "recastWIP.jpg" }
+  },
+  {
+    "id": "jump-em",
+    "name": "Jump'em",
+    "type": "magic",
+    "level": 2,
+    "element": "fire",
+    "keywords": [{ "id": "Action" }, { "id": "Swarming", "value": "Human" }],
+    "effectText": "If your Summoned Spirit has Human lore, give it Swarming Human (add the attack of all Human spirits in your Ritual Zone to its base attack). Destroy this card during the End Phase.",
+    "lore": ["Action"],
+    "art": { "filename": "jumpplaceholder.webp" }
+  },
+  {
+    "id": "bath-of-blood",
+    "name": "Bath of Blood",
+    "type": "magic",
+    "level": 4,
+    "element": "water",
+    "keywords": [{ "id": "Action" }, { "id": "Tribute" }],
+    "effectText": "Once per turn at any time, if your Summoned Spirit has Vampire lore, you may Tribute a spirit in your Ritual Zone and fully restore your Summoned Spirit's fortitude.",
+    "lore": ["Action", "Spell"],
+    "art": { "filename": "Bath_of_blood.jpg", "focalX": 48, "focalY": 39, "zoom": 112 }
+  },
+  {
     "id": "supplement-grove-of-roots",
     "name": "Grove of Whispering Roots",
     "type": "magic",
@@ -392,7 +683,8 @@
     "effectText": "Contributes Wood Lv.2 to your elemental cycle (and adjacent fields without a Land).",
     "quote": "The mushrooms remember who walked the circle last.",
     "lore": ["Land", "Playtest"],
-    "isPlaytestSupplement": true
+    "isPlaytestSupplement": true,
+    "hidden": true
   },
   {
     "id": "supplement-cinder-hearth",
@@ -404,7 +696,8 @@
     "effectText": "Contributes Fire Lv.2 to your elemental cycle (and adjacent fields without a Land).",
     "quote": "Warm enough to forge, hot enough to burn.",
     "lore": ["Land", "Playtest"],
-    "isPlaytestSupplement": true
+    "isPlaytestSupplement": true,
+    "hidden": true
   },
   {
     "id": "supplement-sunken-mire",
@@ -416,7 +709,8 @@
     "effectText": "Contributes Water Lv.2 to your elemental cycle (and adjacent fields without a Land).",
     "quote": "Tides pull memory down into ink.",
     "lore": ["Land", "Playtest"],
-    "isPlaytestSupplement": true
+    "isPlaytestSupplement": true,
+    "hidden": true
   },
   {
     "id": "supplement-rust-foundry",
@@ -428,7 +722,8 @@
     "effectText": "Contributes Metal Lv.2 to your elemental cycle (and adjacent fields without a Land).",
     "quote": "Every blade was once a lump of patient ore.",
     "lore": ["Land", "Playtest"],
-    "isPlaytestSupplement": true
+    "isPlaytestSupplement": true,
+    "hidden": true
   },
   {
     "id": "supplement-dust-mesa",
@@ -440,7 +735,8 @@
     "effectText": "Contributes Earth Lv.2 to your elemental cycle (and adjacent fields without a Land).",
     "quote": "Nothing grows here except stubborn gunmen.",
     "lore": ["Land", "Playtest"],
-    "isPlaytestSupplement": true
+    "isPlaytestSupplement": true,
+    "hidden": true
   },
   {
     "id": "supplement-sunas-wax-candle",
@@ -453,7 +749,8 @@
     "quote": "Keep it dry, keep it lit.",
     "quoteAuthor": "Suna",
     "lore": ["Action", "Item", "Playtest"],
-    "isPlaytestSupplement": true
+    "isPlaytestSupplement": true,
+    "hidden": true
   },
   {
     "id": "supplement-silver-six-shooter",
@@ -465,7 +762,8 @@
     "effectText": "Gear[Gunman]: Your Summoned Gunman gains +2 ATK and its attacks become Metal element.",
     "quote": "Six ink-stamped cartridges, zero apologies.",
     "lore": ["Item", "Firearm", "Playtest"],
-    "isPlaytestSupplement": true
+    "isPlaytestSupplement": true,
+    "hidden": true
   },
   {
     "id": "supplement-briar-snare",
@@ -476,8 +774,7 @@
     "keywords": [{ "id": "Destruction" }],
     "effectText": "Triggered on destruction: Deal 3 damage to the attacking spirit and place 1 Revenge counter on it.",
     "quote": "Step carefully where the parchment curls.",
-    "lore": ["Trap", "Playtest"],
-    "isPlaytestSupplement": true
+    "lore": ["Trap", "Item"]
   },
   {
     "id": "supplement-grudge-seal",
@@ -489,7 +786,8 @@
     "effectText": "Triggered on destruction: Place 2 Revenge counters on an opponent's spirit and Recall a Lv.2 or lower spirit.",
     "quote": "Broken wax never forgets whose thumb cracked it.",
     "lore": ["Trap", "Playtest"],
-    "isPlaytestSupplement": true
+    "isPlaytestSupplement": true,
+    "hidden": true
   },
   {
     "id": "supplement-abyssal-undertow",
@@ -501,6 +799,7 @@
     "effectText": "Triggered on destruction: Dredge 1 card from your Abyss to your hand, and opponent loses 2 Fortitude.",
     "quote": "What sinks rarely stays down.",
     "lore": ["Trap", "Playtest"],
-    "isPlaytestSupplement": true
+    "isPlaytestSupplement": true,
+    "hidden": true
   }
 ]

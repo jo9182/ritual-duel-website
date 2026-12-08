@@ -6,6 +6,7 @@ import {
   cardHasLore,
   elementalModifierValue,
   ELEMENT_META,
+  getDegeneratorOf,
   getKeywordValue,
   getRegeneratorOf,
   ModifierSource,
@@ -143,10 +144,20 @@ export function getActiveGearCards(
   return result;
 }
 
+const GRAPE_ELEMENT_MAP: Record<number, Element> = {
+  1: 'wood',
+  2: 'fire',
+  3: 'earth',
+  4: 'metal',
+  5: 'water',
+};
+
 /**
  * Effective element of a card on the field:
  * - Ritual Zone spirits become Fire if the owner controls face-up Blackout.
- * - Summon Zone spirit's attack element can be shifted by an active Gear[X] card.
+ * - False Gift in Ritual Zone has the degenerating element of the player's Summoned Spirit.
+ * - Summon Zone spirit becomes Fire if the owner controls face-up Face of Fire.
+ * - Summon Zone spirit's attack element can be shifted by an active Gear[X] card (incl. The Grape Box).
  */
 export function getEffectiveElement(
   player: PlayerState | SanitizedPlayerState,
@@ -156,16 +167,59 @@ export function getEffectiveElement(
   const def = CARD_BY_ID[card.cardId];
   if (!def) return 'none';
 
+  if (zone === 'ritual' && def.id === 'false-gift') {
+    if (player.summonZone && player.summonZone.faceUp && !isHiddenCard(player.summonZone)) {
+      const sDef = CARD_BY_ID[player.summonZone.cardId];
+      const baseEl = sDef?.element ?? 'none';
+      return getDegeneratorOf(baseEl) ?? 'none';
+    }
+    return 'none';
+  }
   if (zone === 'ritual' && def.type === 'spirit' && hasFaceUpCardId(player, 'blackout')) {
     return 'fire';
   }
   if (zone === 'summon') {
+    if (hasFaceUpCardId(player, 'face-of-fire')) {
+      return 'fire';
+    }
     const gears = getActiveGearCards(player);
-    if (gears.length > 0 && gears[gears.length - 1].def.element !== 'none') {
-      return gears[gears.length - 1].def.element;
+    if (gears.length > 0) {
+      const topGear = gears[gears.length - 1];
+      if (topGear.def.id === 'the-grape-box' && topGear.card.counters.grapeElement) {
+        return GRAPE_ELEMENT_MAP[topGear.card.counters.grapeElement] ?? topGear.def.element;
+      }
+      if (topGear.def.element !== 'none') {
+        return topGear.def.element;
+      }
     }
   }
   return def.element;
+}
+
+/** Effective Dissipation count for a Summoned Spirit (includes Uzi Gear[Gunman] -> Dissipation 2) */
+export function getEffectiveDissipation(
+  player: PlayerState | SanitizedPlayerState,
+  def: CardDefinition
+): number {
+  const own = getKeywordValue(def, 'Dissipation');
+  let maxDiss = typeof own === 'number' ? own : 1;
+  for (const gear of getActiveGearCards(player)) {
+    const gDiss = getKeywordValue(gear.def, 'Dissipation');
+    if (typeof gDiss === 'number' && gDiss > maxDiss) {
+      maxDiss = gDiss;
+    }
+  }
+  return maxDiss;
+}
+
+/** Whether a spirit has Healing right now (native Healing or Truth of the Beasts for NMB spirits) */
+export function hasHealingNow(
+  player: PlayerState | SanitizedPlayerState,
+  def: CardDefinition
+): boolean {
+  if (cardHasKeyword(def, 'Healing')) return true;
+  if (cardHasLore(def, 'NMB') && hasFaceUpCardId(player, 'truth-of-the-beasts')) return true;
+  return false;
 }
 
 export function isFatigued(state: ReadableGameState, card: CardInstance): boolean {
@@ -257,10 +311,19 @@ export function computeSpiritAttackBreakdown(
     return { baseAttack: 0, effectiveElement: 'none', modifiers: [], totalDelta: 0, finalAttack: 0 };
   }
 
-  // 1. Swarming X (while in Summon Zone)
+  // 1. Swarming X (while in Summon Zone, including Jump'em granting Swarming Human)
   if (zone === 'summon') {
-    const swarmLore = getKeywordValue(def, 'Swarming');
-    if (typeof swarmLore === 'string') {
+    const swarmLores: string[] = [];
+    const ownSwarm = getKeywordValue(def, 'Swarming');
+    if (typeof ownSwarm === 'string') swarmLores.push(ownSwarm);
+    if (
+      cardHasLore(def, 'Human') &&
+      hasFaceUpCardId(player, 'jump-em') &&
+      !swarmLores.some((l) => l.toLowerCase() === 'human')
+    ) {
+      swarmLores.push('Human');
+    }
+    for (const swarmLore of swarmLores) {
       for (const slot of player.ritualZones) {
         if (!slot || isHiddenCard(slot) || !slot.faceUp) continue;
         const sDef = CARD_BY_ID[slot.cardId];
@@ -283,10 +346,11 @@ export function computeSpiritAttackBreakdown(
       const sDef = CARD_BY_ID[slot.cardId];
       if (!sDef) continue;
       const slotEl = getEffectiveElement(player, slot, 'ritual');
-      const delta = elementalModifierValue(slotEl, sDef.level, effectiveElement);
+      const slotLevel = sDef.id === 'false-gift' ? def.level : sDef.level;
+      const delta = elementalModifierValue(slotEl, slotLevel, effectiveElement);
       if (delta !== 0) {
         modifiers.push({
-          label: `${sDef.name} (${ELEMENT_META[slotEl].label} Lv.${sDef.level})`,
+          label: `${sDef.name} (${ELEMENT_META[slotEl].label} Lv.${slotLevel})`,
           sourceElement: slotEl,
           delta,
           kind: 'ritual',
@@ -325,9 +389,9 @@ export function computeSpiritAttackBreakdown(
       });
     }
 
-    // 5. Active Gear[X] passive bonus (e.g., Silver Six-Shooter +2 ATK)
+    // 5. Active Gear[X] passive bonus (Pole Cannon & Silver Six-Shooter +2 ATK)
     for (const gear of getActiveGearCards(player)) {
-      if (gear.def.id === 'supplement-silver-six-shooter') {
+      if (gear.def.id === 'pole-cannon' || gear.def.id === 'supplement-silver-six-shooter') {
         modifiers.push({
           label: `${gear.def.name} (Gear)`,
           sourceElement: gear.def.element,
@@ -462,6 +526,23 @@ export function getLegalAttackTargets(
 
   for (const oppId of getOpponentIds(state, attackerPlayerId)) {
     const opp = state.players[oppId];
+    // Protective Candle: opponent may only target face-up Protective Candle(s) for attacks
+    const candleTargets: CombatTargetRef[] = [];
+    opp.ritualZones.forEach((slot, idx) => {
+      if (slot && !isHiddenCard(slot) && slot.faceUp && slot.cardId === 'protective-candle') {
+        candleTargets.push({
+          playerId: oppId,
+          zone: 'ritual',
+          slotIndex: idx,
+          instanceId: slot.instanceId,
+        });
+      }
+    });
+    if (candleTargets.length > 0) {
+      allTargets.push(...candleTargets);
+      continue;
+    }
+
     if (opp.summonZone) {
       const ref: CombatTargetRef = {
         playerId: oppId,

@@ -57,19 +57,23 @@ export const CardDefinitionSchema = z.object({
     .optional(),
   isPlaytestSupplement: z.boolean().optional(),
   isCustom: z.boolean().optional(),
+  hidden: z.boolean().optional(),
 });
 
 export const CardListSchema = z.array(CardDefinitionSchema);
 
 export const BUILTIN_CARDS: CardDefinition[] = CardListSchema.parse(rawCards);
+export const VISIBLE_BUILTIN_CARDS: CardDefinition[] = BUILTIN_CARDS.filter((c) => !c.hidden);
 
 const STORAGE_CUSTOM_CARDS_KEY = 'ritual-duel-custom-cards-v1';
 
 /**
  * Live mutable registries updated whenever the user saves/deletes custom cards
  * or receives custom cards from a WebRTC opponent.
+ * `ALL_CARDS` excludes hidden cards (archived supplements & tokens) so players only see playable cards.
+ * `CARD_BY_ID` includes all cards so hidden tokens & legacy decks still resolve safely.
  */
-export const ALL_CARDS: CardDefinition[] = [...BUILTIN_CARDS];
+export const ALL_CARDS: CardDefinition[] = [...VISIBLE_BUILTIN_CARDS];
 
 export const CARD_BY_ID: Record<string, CardDefinition> = Object.fromEntries(
   BUILTIN_CARDS.map((card) => [card.id, card])
@@ -92,7 +96,7 @@ function rebuildCardRegistry(): void {
   Object.assign(CARD_BY_ID, map);
 
   ALL_CARDS.length = 0;
-  ALL_CARDS.push(...BUILTIN_CARDS, ...localCustomCards);
+  ALL_CARDS.push(...VISIBLE_BUILTIN_CARDS, ...localCustomCards);
 }
 
 export function loadSavedCustomCards(): CardDefinition[] {

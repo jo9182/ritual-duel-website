@@ -55,7 +55,14 @@ function loadSavedDecks(): DeckList[] {
     if (!raw) return [...PRESET_DECKS];
     const parsed = JSON.parse(raw) as DeckList[];
     if (!Array.isArray(parsed) || parsed.length === 0) return [...PRESET_DECKS];
-    return parsed;
+    const presetById = new Map(PRESET_DECKS.map((d) => [d.id, d]));
+    return parsed.map((d) => {
+      const latestPreset = presetById.get(d.id);
+      if (latestPreset && (d.updatedAt ?? 0) < latestPreset.updatedAt) {
+        return latestPreset;
+      }
+      return d;
+    });
   } catch {
     return [...PRESET_DECKS];
   }

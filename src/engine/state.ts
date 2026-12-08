@@ -128,7 +128,15 @@ export type PendingEffectKind =
   | 'TRANSFORM_CONFIRM'
   | 'RECALL_SUMMON'
   | 'SCRY_PEEK'
-  | 'FLIP_RITUAL_SPIRIT';
+  | 'FLIP_RITUAL_SPIRIT'
+  | 'SEND_DECK_TO_CEMETERY'
+  | 'DEAL_DAMAGE_TARGET'
+  | 'DISCARD_THEN_DREDGE'
+  | 'DISCARD_FOR_ELEMENT'
+  | 'TRIBUTE_HEAL_SUMMON'
+  | 'RECAST_TARGET'
+  | 'CURSE_ITEM_TARGET'
+  | 'FETCH_LAND_ANYWHERE';
 
 export interface EffectChoiceOption {
   /** instanceId of the candidate card (or slot key like "slot-0" for RECALL_SUMMON) */
@@ -167,6 +175,12 @@ export interface PendingEffectPrompt {
   /** Zone info for Tribute-save fallback destruction if skipped */
   fallbackZone?: 'summon' | 'ritual';
   fallbackSlotIndex?: number;
+  /** Optional damage amount for DEAL_DAMAGE_TARGET prompts (e.g. Dyzamite, Musket Trap) */
+  damageAmount?: number;
+  /** Optional zone info to destroy source card after resolving (e.g. Dyzamite) */
+  destroySourceAfter?: boolean;
+  sourceZone?: 'summon' | 'ritual';
+  sourceSlotIndex?: number;
 }
 
 export interface LogEntry {

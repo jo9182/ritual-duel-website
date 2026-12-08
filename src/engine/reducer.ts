@@ -6,9 +6,12 @@ import {
   getActivePlayerId,
   getAvailableBlockers,
   getEffectiveCardLevel,
+  getEffectiveDissipation,
+  getEffectiveLandForPlayer,
   getLegalAttackTargets,
   getOpponentIds,
   getRitualLevel,
+  hasHealingNow,
   hasSwiftstrikeNow,
   isCombatUnlocked,
   isFatigued,
@@ -502,9 +505,27 @@ function destroyFieldCard(
     'combat'
   );
 
+  // Unhallowed Ground: when a Ghoul is sent to the Cemetery, Recall that card
+  if (def && cardHasLore(def, 'Ghoul')) {
+    const land = getEffectiveLandForPlayer(state, ownerId);
+    if (land?.def.id === 'unhallowed-ground') {
+      const cIdx = owner.cemetery.findIndex((c) => c.instanceId === card.instanceId);
+      if (cIdx >= 0) {
+        const recalled = owner.cemetery.splice(cIdx, 1)[0];
+        owner.hand.push(recalled);
+        addLog(
+          state,
+          `Unhallowed Ground Recalls ${def.name} back to ${owner.name}'s hand!`,
+          'effect'
+        );
+        handleFailedVampireRecall(state, ownerId, recalled);
+      }
+    }
+  }
+
   // Trigger Trap on destruction (ALL traps trigger on destruction!)
   if (def?.type === 'trap') {
-    resolveTrapOnDestruction(state, ownerId, def, killer);
+    resolveTrapOnDestruction(state, ownerId, card, def, killer);
   }
 
   // Trigger Jinn Child on destruction
@@ -593,13 +614,136 @@ function destroyFieldCard(
 function resolveTrapOnDestruction(
   state: GameState,
   trapOwnerId: PlayerId,
+  trapCard: CardInstance,
   def: { id: string; name: string },
   killer?: { playerId: PlayerId; card: CardInstance }
 ): void {
   const owner = state.players[trapOwnerId];
   addLog(state, `🪤 TRAP TRIGGERED: ${def.name}!`, 'effect');
 
-  if (def.id === 'supplement-briar-snare' && killer) {
+  if (def.id === 'blackpowder-trap' && killer) {
+    const kPlayer = state.players[killer.playerId];
+    const kName = CARD_BY_ID[killer.card.cardId]?.name ?? 'attacking spirit';
+    addLog(state, `Blackpowder Trap detonates and destroys ${kName}!`, 'effect');
+    if (kPlayer.summonZone?.instanceId === killer.card.instanceId) {
+      destroyFieldCard(state, killer.playerId, killer.card, 'summon');
+    } else {
+      const rIdx = kPlayer.ritualZones.findIndex((s) => s?.instanceId === killer.card.instanceId);
+      if (rIdx >= 0) destroyFieldCard(state, killer.playerId, killer.card, 'ritual', rIdx);
+    }
+  } else if (def.id === 'musket-trap') {
+    const spiritTargets: EffectChoiceOption[] = [];
+    for (const pid of state.turnOrder) {
+      const p = state.players[pid];
+      if (p.summonZone && p.summonZone.faceUp) {
+        spiritTargets.push({
+          instanceId: p.summonZone.instanceId,
+          cardId: p.summonZone.cardId,
+          ownerId: pid,
+          sublabel: `${p.name}'s Summon Zone`,
+        });
+      }
+      p.ritualZones.forEach((s, idx) => {
+        if (s && s.faceUp && CARD_BY_ID[s.cardId]?.type === 'spirit') {
+          spiritTargets.push({
+            instanceId: s.instanceId,
+            cardId: s.cardId,
+            ownerId: pid,
+            slotIndex: idx,
+            sublabel: `${p.name}'s Ritual ${idx + 1}`,
+          });
+        }
+      });
+    }
+    if (spiritTargets.length > 0) {
+      enqueueEffect(state, {
+        kind: 'DEAL_DAMAGE_TARGET',
+        playerId: trapOwnerId,
+        sourceCardId: def.id,
+        sourceCardName: def.name,
+        keywordTag: 'Destruction',
+        title: 'Trap Triggered: Musket Trap!',
+        description: 'Choose a Spirit on the field to deal 5 damage to.',
+        options: spiritTargets,
+        allowSkip: false,
+        damageAmount: 5,
+      });
+    }
+  } else if (def.id === 'false-gift') {
+    const oppId = killer?.playerId ?? getOpponentIds(state, trapOwnerId)[0];
+    if (oppId) {
+      const opp = state.players[oppId];
+      const freeSlot = opp.ritualZones.findIndex((s) => s === null);
+      if (freeSlot >= 0) {
+        const cIdx = owner.cemetery.findIndex((c) => c.instanceId === trapCard.instanceId);
+        if (cIdx >= 0) {
+          const gift = owner.cemetery.splice(cIdx, 1)[0];
+          gift.faceUp = true;
+          opp.ritualZones[freeSlot] = gift;
+          addLog(
+            state,
+            `False Gift slips into ${opp.name}'s Ritual Zone ${freeSlot + 1} (degenerating their Summoned Spirit)!`,
+            'effect'
+          );
+        }
+      } else {
+        addLog(state, `False Gift triggered, but ${opp.name} had no free Ritual Zone.`, 'effect');
+      }
+    }
+  } else if (def.id === 'possessed-pot') {
+    if (killer) {
+      killer.card.currentFortitude -= 3;
+      addLog(
+        state,
+        `Possessed Pot deals 3 damage to ${CARD_BY_ID[killer.card.cardId]?.name}!`,
+        'effect'
+      );
+      if (killer.card.currentFortitude <= 0) {
+        const kPlayer = state.players[killer.playerId];
+        if (kPlayer.summonZone?.instanceId === killer.card.instanceId) {
+          destroyFieldCard(state, killer.playerId, killer.card, 'summon');
+        }
+      }
+    }
+    const itemTargets: EffectChoiceOption[] = [];
+    for (const pid of state.turnOrder) {
+      const p = state.players[pid];
+      p.ritualZones.forEach((s, idx) => {
+        if (s && s.faceUp) {
+          const d = CARD_BY_ID[s.cardId];
+          if (d && cardHasLore(d, 'Item')) {
+            itemTargets.push({
+              instanceId: s.instanceId,
+              cardId: s.cardId,
+              ownerId: pid,
+              slotIndex: idx,
+              sublabel: `${p.name}'s Ritual ${idx + 1}`,
+            });
+          }
+        }
+      });
+    }
+    if (itemTargets.length > 0) {
+      enqueueEffect(state, {
+        kind: 'CURSE_ITEM_TARGET',
+        playerId: trapOwnerId,
+        sourceCardId: def.id,
+        sourceCardName: def.name,
+        keywordTag: 'Destruction',
+        title: 'Possessed Pot — Curse an Item!',
+        description:
+          'Choose a face-up Item on the field. Every Restoration Phase it will deal 5 damage to its controller’s Summoned Spirit.',
+        options: itemTargets,
+        allowSkip: true,
+      });
+    }
+  } else if (def.id === 'sinister-table-turn') {
+    addLog(
+      state,
+      `Sinister Table-Turn triggers! (Use Table Override if redirecting a multi-target combat mid-attack.)`,
+      'effect'
+    );
+  } else if (def.id === 'supplement-briar-snare' && killer) {
     killer.card.currentFortitude -= 3;
     killer.card.counters.revenge = (killer.card.counters.revenge ?? 0) + 1;
     addLog(
@@ -750,6 +894,193 @@ function resolveOnEnterEffects(
       player.summonZone.counters.tempAtkMod = (player.summonZone.counters.tempAtkMod ?? 0) + 3;
     }
     addLog(state, `Suna's Wax Candle draws 2 cards and grants +3 ATK to ${player.name}'s Summoned Spirit.`, 'effect');
+  }
+
+  if (def.id === 'recall') {
+    if (player.cemetery.length > 0) {
+      enqueueEffect(state, {
+        kind: 'RECALL_CARD',
+        playerId,
+        sourceCardId: def.id,
+        sourceCardName: def.name,
+        keywordTag: 'Recall',
+        title: 'Recall — Choose a Card from Cemetery!',
+        description: 'Choose any card from your Cemetery to Recall back to your hand.',
+        options: player.cemetery.map((c) => ({
+          instanceId: c.instanceId,
+          cardId: c.cardId,
+          ownerId: playerId,
+          sublabel: 'In Cemetery',
+        })),
+        allowSkip: true,
+      });
+    } else {
+      addLog(state, `Recall activated, but ${player.name}'s Cemetery is empty.`, 'effect');
+    }
+  }
+
+  if (def.id === 'forget') {
+    if (player.deck.length > 0) {
+      enqueueEffect(state, {
+        kind: 'SEND_DECK_TO_CEMETERY',
+        playerId,
+        sourceCardId: def.id,
+        sourceCardName: def.name,
+        keywordTag: 'Action',
+        title: 'Forget — Send a Card to Cemetery!',
+        description: 'Choose any card from your deck to send to your Cemetery (your deck will shuffle).',
+        options: player.deck.map((c) => ({
+          instanceId: c.instanceId,
+          cardId: c.cardId,
+          ownerId: playerId,
+          sublabel: `Lv.${CARD_BY_ID[c.cardId]?.level ?? 1} in Deck`,
+        })),
+        allowSkip: true,
+      });
+    } else {
+      addLog(state, `Forget activated, but ${player.name}'s deck is empty.`, 'effect');
+    }
+  }
+
+  if (def.id === 'face-of-fire') {
+    // Destroy any older Face of Fire in Ritual Zone
+    player.ritualZones.forEach((slot, idx) => {
+      if (slot && slot.faceUp && slot.cardId === 'face-of-fire' && slot.instanceId !== card.instanceId) {
+        destroyFieldCard(state, playerId, slot, 'ritual', idx);
+      }
+    });
+    addLog(state, `Face of Fire turns ${player.name}'s Summoned Spirit into Fire element!`, 'effect');
+  }
+
+  if (def.id === 'gift-of-the-three-eyed-tribe') {
+    const landOpts: EffectChoiceOption[] = [];
+    for (const c of player.deck) {
+      const d = CARD_BY_ID[c.cardId];
+      if (d && cardHasLore(d, 'Land')) {
+        landOpts.push({ instanceId: c.instanceId, cardId: c.cardId, ownerId: playerId, sublabel: 'In Deck (Call)' });
+      }
+    }
+    for (const c of player.cemetery) {
+      const d = CARD_BY_ID[c.cardId];
+      if (d && cardHasLore(d, 'Land')) {
+        landOpts.push({ instanceId: c.instanceId, cardId: c.cardId, ownerId: playerId, sublabel: 'In Cemetery (Recall)' });
+      }
+    }
+    for (const c of player.abyss) {
+      const d = CARD_BY_ID[c.cardId];
+      if (d && cardHasLore(d, 'Land')) {
+        landOpts.push({ instanceId: c.instanceId, cardId: c.cardId, ownerId: playerId, sublabel: 'In Abyss (Dredge)' });
+      }
+    }
+    const rIdx = player.ritualZones.findIndex((s) => s?.instanceId === card.instanceId);
+    if (landOpts.length > 0) {
+      enqueueEffect(state, {
+        kind: 'FETCH_LAND_ANYWHERE',
+        playerId,
+        sourceCardId: def.id,
+        sourceCardName: def.name,
+        keywordTag: 'Call',
+        title: 'Gift of the Three-Eyed Tribe — Fetch a Land!',
+        description: 'Call, Recall, or Dredge a Land card to your hand, then this card is destroyed.',
+        options: landOpts,
+        allowSkip: true,
+        destroySourceAfter: true,
+        sourceInstanceId: card.instanceId,
+        sourceZone: 'ritual',
+        sourceSlotIndex: rIdx >= 0 ? rIdx : undefined,
+      });
+    } else {
+      addLog(state, `Gift of the Three-Eyed Tribe found no Land cards in Deck, Cemetery, or Abyss.`, 'effect');
+      if (rIdx >= 0) destroyFieldCard(state, playerId, card, 'ritual', rIdx);
+    }
+  }
+
+  if (def.id === 'open-information') {
+    const ownSet = player.ritualZones.filter((s) => s !== null && !s.faceUp && s.instanceId !== card.instanceId) as CardInstance[];
+    const oppTargets: EffectChoiceOption[] = [];
+    for (const oid of getOpponentIds(state, playerId)) {
+      const opp = state.players[oid];
+      opp.ritualZones.forEach((s, idx) => {
+        if (s && !s.faceUp) {
+          oppTargets.push({
+            instanceId: s.instanceId,
+            cardId: s.cardId,
+            ownerId: oid,
+            slotIndex: idx,
+            sublabel: `${opp.name}'s Set Card (Ritual ${idx + 1})`,
+            isHiddenTarget: true,
+          });
+        }
+      });
+    }
+    const count = Math.min(ownSet.length, oppTargets.length);
+    if (count > 0) {
+      const oppIds = getOpponentIds(state, playerId);
+      for (let i = 0; i < count; i++) {
+        for (const oid of oppIds) {
+          if (!ownSet[i].revealedTo.includes(oid)) ownSet[i].revealedTo.push(oid);
+        }
+      }
+      addLog(state, `Open Information reveals ${count} of ${player.name}'s set card(s) to Scry ${count}!`, 'effect');
+      for (let i = 0; i < count; i++) {
+        enqueueEffect(state, {
+          kind: 'SCRY_PEEK',
+          playerId,
+          sourceCardId: def.id,
+          sourceCardName: def.name,
+          keywordTag: 'Scry',
+          title: `Open Information — Scry (${i + 1}/${count})!`,
+          description: 'Choose a face-down opponent Ritual card to peek at.',
+          options: oppTargets,
+          allowSkip: true,
+        });
+      }
+    } else {
+      addLog(state, `Open Information activated, but no set cards were available to exchange.`, 'effect');
+    }
+  }
+
+  if (def.id === 'recast') {
+    const faceUpOpts: EffectChoiceOption[] = [];
+    if (player.summonZone && player.summonZone.faceUp && player.summonZone.instanceId !== card.instanceId) {
+      faceUpOpts.push({
+        instanceId: player.summonZone.instanceId,
+        cardId: player.summonZone.cardId,
+        ownerId: playerId,
+        sublabel: 'Summon Zone',
+      });
+    }
+    player.ritualZones.forEach((s, idx) => {
+      if (s && s.faceUp && s.instanceId !== card.instanceId && s.cardId !== 'recast') {
+        faceUpOpts.push({
+          instanceId: s.instanceId,
+          cardId: s.cardId,
+          ownerId: playerId,
+          slotIndex: idx,
+          sublabel: `Ritual Zone ${idx + 1}`,
+        });
+      }
+    });
+    if (faceUpOpts.length > 0) {
+      enqueueEffect(state, {
+        kind: 'RECAST_TARGET',
+        playerId,
+        sourceCardId: def.id,
+        sourceCardName: def.name,
+        title: 'Recast — Repeat an On-Summon / Activation Effect!',
+        description: 'Choose a face-up card on your field to activate its on-summon or activation effect again.',
+        options: faceUpOpts,
+        allowSkip: true,
+      });
+    }
+  }
+
+  if (def.id === 'edge-of-the-abyss') {
+    const top = player.deck.shift();
+    if (top) {
+      sendCardToAbyss(state, playerId, top);
+      addLog(state, `Edge of the Abyss sends the top card of ${player.name}'s deck into the Abyss (face down).`, 'abyss');
+    }
   }
 }
 
@@ -1018,7 +1349,7 @@ function runRestorationPhase(state: GameState, activeId: PlayerId): void {
       const def = CARD_BY_ID[c.cardId];
       if (!def || def.type !== 'spirit') continue;
       if (cardHasKeyword(def, 'Unhealable')) continue;
-      const hasHealing = cardHasKeyword(def, 'Healing');
+      const hasHealing = hasHealingNow(p, def);
       if (isOwner || hasHealing) {
         const maxFort = (def.fortitude ?? 0) + (c.counters.fortMod ?? 0);
         if (c.currentFortitude < maxFort) {
@@ -1027,21 +1358,78 @@ function runRestorationPhase(state: GameState, activeId: PlayerId): void {
         }
       }
     }
+
+    // Possessed Pot curse: cursed Items deal 5 damage to controller's Summoned Spirit during their Restoration Phase
+    if (isOwner && p.summonZone && p.summonZone.faceUp) {
+      const cursedItems = p.ritualZones.filter((s) => s && s.faceUp && (s.counters.potCurse ?? 0) > 0);
+      for (const ci of cursedItems) {
+        if (!p.summonZone) break;
+        const dmg = 5 * (ci!.counters.potCurse ?? 1);
+        p.summonZone.currentFortitude -= dmg;
+        addLog(
+          state,
+          `Possessed Pot's curse on ${CARD_BY_ID[ci!.cardId]?.name} deals ${dmg} damage to ${CARD_BY_ID[p.summonZone.cardId]?.name}!`,
+          'effect'
+        );
+        if (p.summonZone.currentFortitude <= 0) {
+          destroyFieldCard(state, pid, p.summonZone, 'summon');
+        }
+      }
+    }
+  }
+
+  // Viral Forest Land: during Restoration Phase, spawn a 1/3 Viral Forest token in an open Ritual Zone
+  const activeLand = getEffectiveLandForPlayer(state, activeId);
+  if (activeLand?.def.id === 'viral-forest') {
+    const owner = state.players[activeId];
+    let targetPlayer: PlayerState | null = null;
+    let freeSlot = owner.ritualZones.findIndex((s) => s === null);
+    if (freeSlot >= 0) {
+      targetPlayer = owner;
+    } else {
+      for (const oid of getOpponentIds(state, activeId)) {
+        const opp = state.players[oid];
+        const idx = opp.ritualZones.findIndex((s) => s === null);
+        if (idx >= 0) {
+          targetPlayer = opp;
+          freeSlot = idx;
+          break;
+        }
+      }
+    }
+    if (targetPlayer && freeSlot >= 0) {
+      const token = createCardInstance(targetPlayer.id, 'viral-forest-token', state.seq * 10 + freeSlot);
+      token.faceUp = true;
+      token.enteredFieldOnTurn = state.turnNumber;
+      targetPlayer.ritualZones[freeSlot] = token;
+      addLog(
+        state,
+        `Viral Forest spawns a 1/3 Viral Forest Token in ${targetPlayer.name}'s Ritual Zone ${freeSlot + 1}!`,
+        'effect'
+      );
+    }
   }
 }
 
 function runEndPhase(state: GameState, activeId: PlayerId): void {
   const player = state.players[activeId];
 
-  // Clear temporary turn ATK counters
+  // Clear temporary turn ATK counters & Grape Box element overrides; destroy Jump'em during End Phase
   const allOwn = [player.summonZone, ...player.ritualZones].filter(
     (c): c is CardInstance => c !== null
   );
   for (const c of allOwn) {
     if (c.counters.tempAtkMod) delete c.counters.tempAtkMod;
+    if (c.counters.grapeElement) delete c.counters.grapeElement;
     c.hasAttackedThisTurn = false;
     c.usedAbilityThisTurn = false;
   }
+  player.ritualZones.forEach((slot, idx) => {
+    if (slot && slot.faceUp && slot.cardId === 'jump-em') {
+      addLog(state, `Jump'em expires and is destroyed during the End Phase.`, 'effect');
+      destroyFieldCard(state, activeId, slot, 'ritual', idx);
+    }
+  });
 
   // Support check: if Summon Zone spirit's effective level > ritual level, send it to Abyss!
   if (player.summonZone) {
@@ -1380,6 +1768,154 @@ export function applyGameAction(
             'effect'
           );
         }
+      } else if (prompt.kind === 'SEND_DECK_TO_CEMETERY') {
+        const idx = chooser.deck.findIndex((c) => c.instanceId === opt.instanceId);
+        if (idx >= 0) {
+          const sent = chooser.deck.splice(idx, 1)[0];
+          resetCardForGrave(sent);
+          chooser.cemetery.push(sent);
+          shuffleInPlace(chooser.deck, state);
+          addLog(
+            state,
+            `${prompt.sourceCardName}: ${chooser.name} sends ${CARD_BY_ID[sent.cardId]?.name} from deck to Cemetery (deck shuffled).`,
+            'effect'
+          );
+        }
+      } else if (prompt.kind === 'DEAL_DAMAGE_TARGET') {
+        const targetOwner = state.players[opt.ownerId];
+        const dmg = prompt.damageAmount ?? 5;
+        if (targetOwner) {
+          if (targetOwner.summonZone?.instanceId === opt.instanceId) {
+            const tc = targetOwner.summonZone;
+            tc.currentFortitude -= dmg;
+            addLog(state, `${prompt.sourceCardName} deals ${dmg} damage to ${CARD_BY_ID[tc.cardId]?.name}!`, 'effect');
+            if (tc.currentFortitude <= 0) {
+              destroyFieldCard(state, opt.ownerId, tc, 'summon');
+            }
+          } else if (opt.slotIndex !== undefined && targetOwner.ritualZones[opt.slotIndex]?.instanceId === opt.instanceId) {
+            const tc = targetOwner.ritualZones[opt.slotIndex]!;
+            const tDef = CARD_BY_ID[tc.cardId];
+            if (tDef?.type === 'spirit') {
+              tc.currentFortitude -= dmg;
+              addLog(state, `${prompt.sourceCardName} deals ${dmg} damage to ${tDef.name}!`, 'effect');
+              if (tc.currentFortitude <= 0) {
+                destroyFieldCard(state, opt.ownerId, tc, 'ritual', opt.slotIndex);
+              }
+            } else {
+              addLog(state, `${prompt.sourceCardName} blasts ${tDef?.name ?? 'a card'} in Ritual Zone ${opt.slotIndex + 1}!`, 'effect');
+              destroyFieldCard(state, opt.ownerId, tc, 'ritual', opt.slotIndex);
+            }
+          }
+        }
+        if (prompt.destroySourceAfter && prompt.sourceInstanceId && prompt.sourceSlotIndex !== undefined) {
+          const src = chooser.ritualZones[prompt.sourceSlotIndex];
+          if (src?.instanceId === prompt.sourceInstanceId) {
+            destroyFieldCard(state, actorId, src, 'ritual', prompt.sourceSlotIndex);
+          }
+        }
+      } else if (prompt.kind === 'DISCARD_THEN_DREDGE') {
+        const hIdx = chooser.hand.findIndex((c) => c.instanceId === opt.instanceId);
+        if (hIdx >= 0) {
+          const discarded = chooser.hand.splice(hIdx, 1)[0];
+          resetCardForGrave(discarded);
+          chooser.cemetery.push(discarded);
+          addLog(state, `${prompt.sourceCardName}: ${chooser.name} discards ${CARD_BY_ID[discarded.cardId]?.name}.`, 'effect');
+          const abyssSpirits = chooser.abyss
+            .filter((c) => CARD_BY_ID[c.cardId]?.type === 'spirit')
+            .map((c) => ({
+              instanceId: c.instanceId,
+              cardId: c.cardId,
+              ownerId: actorId,
+              sublabel: 'Spirit in Abyss',
+            }));
+          if (abyssSpirits.length > 0) {
+            enqueueEffect(state, {
+              kind: 'DREDGE_CARD',
+              playerId: actorId,
+              sourceCardId: prompt.sourceCardId,
+              sourceCardName: prompt.sourceCardName,
+              keywordTag: 'Dredge',
+              title: 'Abyssal Lure — Dredge a Spirit!',
+              description: 'Choose a Spirit from your Abyss to add to your hand.',
+              options: abyssSpirits,
+              allowSkip: true,
+            });
+          }
+        }
+      } else if (prompt.kind === 'DISCARD_FOR_ELEMENT' && prompt.sourceInstanceId) {
+        const hIdx = chooser.hand.findIndex((c) => c.instanceId === opt.instanceId);
+        const gear = findCardAnywhere(chooser, prompt.sourceInstanceId);
+        if (hIdx >= 0 && gear) {
+          const discarded = chooser.hand.splice(hIdx, 1)[0];
+          const dDef = CARD_BY_ID[discarded.cardId];
+          resetCardForGrave(discarded);
+          chooser.cemetery.push(discarded);
+          const elCode: Record<string, number> = { wood: 1, fire: 2, earth: 3, metal: 4, water: 5 };
+          if (dDef && elCode[dDef.element]) {
+            gear.counters.grapeElement = elCode[dDef.element];
+            addLog(
+              state,
+              `The Grape Box discards ${dDef.name} and shifts to ${dDef.element.toUpperCase()} element for the turn!`,
+              'effect'
+            );
+          }
+        }
+      } else if (prompt.kind === 'TRIBUTE_HEAL_SUMMON' && opt.slotIndex !== undefined) {
+        const trib = chooser.ritualZones[opt.slotIndex];
+        if (trib && trib.instanceId === opt.instanceId && chooser.summonZone) {
+          chooser.ritualZones[opt.slotIndex] = null;
+          resetCardForGrave(trib);
+          chooser.cemetery.push(trib);
+          const sDef = CARD_BY_ID[chooser.summonZone.cardId];
+          const maxFort = (sDef?.fortitude ?? 0) + (chooser.summonZone.counters.fortMod ?? 0);
+          chooser.summonZone.currentFortitude = maxFort;
+          addLog(
+            state,
+            `Bath of Blood Tributes ${CARD_BY_ID[trib.cardId]?.name} to fully restore ${sDef?.name}'s Fortitude to ${maxFort}!`,
+            'effect'
+          );
+        }
+      } else if (prompt.kind === 'RECAST_TARGET') {
+        const target = findCardAnywhere(chooser, opt.instanceId);
+        if (target) {
+          addLog(state, `Recast re-activates ${CARD_BY_ID[target.cardId]?.name}'s effect!`, 'effect');
+          resolveOnEnterEffects(state, actorId, target);
+        }
+      } else if (prompt.kind === 'CURSE_ITEM_TARGET' && opt.slotIndex !== undefined) {
+        const targetOwner = state.players[opt.ownerId];
+        const item = targetOwner?.ritualZones[opt.slotIndex];
+        if (item && item.instanceId === opt.instanceId) {
+          item.counters.potCurse = (item.counters.potCurse ?? 0) + 1;
+          addLog(
+            state,
+            `Possessed Pot curses ${CARD_BY_ID[item.cardId]?.name}! Every Restoration Phase it deals 5 damage to its controller's Summoned Spirit.`,
+            'effect'
+          );
+        }
+      } else if (prompt.kind === 'FETCH_LAND_ANYWHERE') {
+        const dIdx = chooser.deck.findIndex((c) => c.instanceId === opt.instanceId);
+        const cIdx = chooser.cemetery.findIndex((c) => c.instanceId === opt.instanceId);
+        const aIdx = chooser.abyss.findIndex((c) => c.instanceId === opt.instanceId);
+        if (dIdx >= 0) {
+          const picked = chooser.deck.splice(dIdx, 1)[0];
+          chooser.hand.push(picked);
+          shuffleInPlace(chooser.deck, state);
+          addLog(state, `Gift of the Three-Eyed Tribe Calls ${CARD_BY_ID[picked.cardId]?.name} from deck (shuffled)!`, 'effect');
+        } else if (cIdx >= 0) {
+          const picked = chooser.cemetery.splice(cIdx, 1)[0];
+          chooser.hand.push(picked);
+          addLog(state, `Gift of the Three-Eyed Tribe Recalls ${CARD_BY_ID[picked.cardId]?.name} from Cemetery!`, 'effect');
+        } else if (aIdx >= 0) {
+          const picked = chooser.abyss.splice(aIdx, 1)[0];
+          chooser.hand.push(picked);
+          addLog(state, `Gift of the Three-Eyed Tribe Dredges ${CARD_BY_ID[picked.cardId]?.name} from Abyss!`, 'effect');
+        }
+        if (prompt.destroySourceAfter && prompt.sourceInstanceId && prompt.sourceSlotIndex !== undefined) {
+          const src = chooser.ritualZones[prompt.sourceSlotIndex];
+          if (src?.instanceId === prompt.sourceInstanceId) {
+            destroyFieldCard(state, actorId, src, 'ritual', prompt.sourceSlotIndex);
+          }
+        }
       }
     }
 
@@ -1444,6 +1980,21 @@ export function applyGameAction(
         `🛡️ ${state.players[actorId].name} redirects the attack to ${CARD_BY_ID[bCard?.cardId ?? '']?.name}!`,
         'combat'
       );
+      // Spring-Grass Field: deal 2 damage when a Summoned Spirit moves to block
+      if (bCard && state.players[actorId].summonZone?.instanceId === bCard.instanceId) {
+        const defLand = getEffectiveLandForPlayer(state, actorId);
+        if (defLand?.def.id === 'spring-grass-field') {
+          bCard.currentFortitude -= 2;
+          addLog(
+            state,
+            `Spring-Grass Field deals 2 damage to ${CARD_BY_ID[bCard.cardId]?.name} for moving to block!`,
+            'effect'
+          );
+          if (bCard.currentFortitude <= 0) {
+            destroyFieldCard(state, actorId, bCard, 'summon');
+          }
+        }
+      }
     } else {
       addLog(state, `${state.players[actorId].name} declines to block.`, 'combat');
     }
@@ -1655,6 +2206,7 @@ export function applyGameAction(
         card.faceUp = true;
         player.landZone = card;
         addLog(state, `${player.name} activates Land ${def.name} from the Ritual Zone!`, 'action');
+        resolveOnEnterEffects(state, activeId, card);
         return { state };
       }
 
@@ -1662,7 +2214,13 @@ export function applyGameAction(
       addLog(state, `${player.name} activates ${def.name} in Ritual Zone ${action.slotIndex + 1}!`, 'action');
       resolveOnEnterEffects(state, activeId, card);
 
-      if (cardHasLore(def, 'Action') || cardHasKeyword(def, 'Action')) {
+      // Jump'em persists until End Phase; Bath of Blood stays face-up for once-per-turn activation;
+      // other Action cards are destroyed after resolving.
+      if (
+        (cardHasLore(def, 'Action') || cardHasKeyword(def, 'Action')) &&
+        def.id !== 'jump-em' &&
+        def.id !== 'bath-of-blood'
+      ) {
         destroyFieldCard(state, activeId, card, 'ritual', action.slotIndex);
       }
       return { state };
@@ -1691,6 +2249,10 @@ export function applyGameAction(
         }
       }
 
+      if (ritualCard?.cardId === 'viral-forest-token' || summonCard?.cardId === 'viral-forest-token') {
+        return { state: prevState, error: 'Viral Forest Token cannot be moved.' };
+      }
+
       player.summonZone = ritualCard;
       player.ritualZones[action.ritualSlotIndex] = summonCard;
       player.turnBudgets.shiftUsed = true;
@@ -1698,6 +2260,25 @@ export function applyGameAction(
       const sName = summonCard ? CARD_BY_ID[summonCard.cardId]?.name : 'empty Summon Zone';
       const rName = ritualCard ? CARD_BY_ID[ritualCard.cardId]?.name : `empty Ritual Zone ${action.ritualSlotIndex + 1}`;
       addLog(state, `${player.name} shifts ${rName} ⇄ ${sName}.`, 'action');
+
+      // Spring-Grass Field: deal 2 damage to moved spirit(s)
+      const activeLand = getEffectiveLandForPlayer(state, activeId);
+      if (activeLand?.def.id === 'spring-grass-field') {
+        if (ritualCard && CARD_BY_ID[ritualCard.cardId]?.type === 'spirit') {
+          ritualCard.currentFortitude -= 2;
+          addLog(state, `Spring-Grass Field deals 2 damage to ${CARD_BY_ID[ritualCard.cardId]?.name} for moving!`, 'effect');
+          if (ritualCard.currentFortitude <= 0) {
+            destroyFieldCard(state, activeId, ritualCard, 'summon');
+          }
+        }
+        if (summonCard && CARD_BY_ID[summonCard.cardId]?.type === 'spirit') {
+          summonCard.currentFortitude -= 2;
+          addLog(state, `Spring-Grass Field deals 2 damage to ${CARD_BY_ID[summonCard.cardId]?.name} for moving!`, 'effect');
+          if (summonCard.currentFortitude <= 0) {
+            destroyFieldCard(state, activeId, summonCard, 'ritual', action.ritualSlotIndex);
+          }
+        }
+      }
       return { state };
     }
 
@@ -1730,6 +2311,7 @@ export function applyGameAction(
       player.landZone = card;
       player.turnBudgets.landUsed = true;
       addLog(state, `${player.name} activates Land: ${def.name}!`, 'action');
+      resolveOnEnterEffects(state, activeId, card);
       return { state };
     }
 
@@ -1954,6 +2536,150 @@ export function applyGameAction(
         return { state };
       }
 
+      if (def.id === 'dyzamite') {
+        const targets: EffectChoiceOption[] = [];
+        for (const pid of state.turnOrder) {
+          const p = state.players[pid];
+          if (p.summonZone) {
+            targets.push({
+              instanceId: p.summonZone.instanceId,
+              cardId: p.summonZone.cardId,
+              ownerId: pid,
+              sublabel: `${p.name}'s Summon Zone`,
+            });
+          }
+          p.ritualZones.forEach((s, idx) => {
+            if (s && s.instanceId !== card.instanceId) {
+              targets.push({
+                instanceId: s.instanceId,
+                cardId: s.cardId,
+                ownerId: pid,
+                slotIndex: idx,
+                sublabel: `${p.name}'s Ritual ${idx + 1}`,
+                isHiddenTarget: !s.faceUp && pid !== activeId,
+              });
+            }
+          });
+        }
+        if (targets.length === 0) {
+          return { state: prevState, error: 'No other cards on the field to target with Dyzamite.' };
+        }
+        card.usedAbilityThisTurn = true;
+        enqueueEffect(state, {
+          kind: 'DEAL_DAMAGE_TARGET',
+          playerId: activeId,
+          sourceCardId: def.id,
+          sourceCardName: def.name,
+          title: 'Dyzamite — Deal 5 Damage!',
+          description: 'Choose any card in a Ritual or Summon Zone to deal 5 damage to, then destroy Dyzamite.',
+          options: targets,
+          allowSkip: true,
+          damageAmount: 5,
+          destroySourceAfter: true,
+          sourceInstanceId: card.instanceId,
+          sourceZone: action.zone,
+          sourceSlotIndex: action.slotIndex,
+        });
+        return { state };
+      }
+
+      if (def.id === 'abyssal-lure') {
+        if (player.hand.length === 0) {
+          return { state: prevState, error: 'You need at least 1 card in hand to discard for Abyssal Lure.' };
+        }
+        if (!player.abyss.some((c) => CARD_BY_ID[c.cardId]?.type === 'spirit')) {
+          return { state: prevState, error: 'No Spirits in your Abyss to Dredge.' };
+        }
+        card.usedAbilityThisTurn = true;
+        enqueueEffect(state, {
+          kind: 'DISCARD_THEN_DREDGE',
+          playerId: activeId,
+          sourceCardId: def.id,
+          sourceCardName: def.name,
+          keywordTag: 'Dredge',
+          title: 'Abyssal Lure — Discard 1 Card!',
+          description: 'Choose a card from your hand to discard, then Dredge a Spirit from your Abyss.',
+          options: player.hand.map((c) => ({
+            instanceId: c.instanceId,
+            cardId: c.cardId,
+            ownerId: activeId,
+            sublabel: 'Discard from Hand',
+          })),
+          allowSkip: true,
+        });
+        return { state };
+      }
+
+      if (def.id === 'the-grape-box') {
+        const elementalHand = player.hand.filter((c) => {
+          const d = CARD_BY_ID[c.cardId];
+          return d && d.element !== 'none';
+        });
+        if (elementalHand.length === 0) {
+          return { state: prevState, error: 'You need an elemental card in hand to discard for The Grape Box.' };
+        }
+        card.usedAbilityThisTurn = true;
+        enqueueEffect(state, {
+          kind: 'DISCARD_FOR_ELEMENT',
+          playerId: activeId,
+          sourceCardId: def.id,
+          sourceCardName: def.name,
+          keywordTag: 'Gear',
+          title: 'The Grape Box — Shift Element!',
+          description: 'Discard a card from your hand to change The Grape Box to that card’s element for the turn.',
+          options: elementalHand.map((c) => ({
+            instanceId: c.instanceId,
+            cardId: c.cardId,
+            ownerId: activeId,
+            sublabel: `Shift to ${CARD_BY_ID[c.cardId]?.element.toUpperCase()}`,
+          })),
+          allowSkip: true,
+          sourceInstanceId: card.instanceId,
+        });
+        return { state };
+      }
+
+      if (def.id === 'bath-of-blood') {
+        const summonDef = player.summonZone ? CARD_BY_ID[player.summonZone.cardId] : null;
+        if (!player.summonZone || !summonDef || !cardHasLore(summonDef, 'Vampire')) {
+          return { state: prevState, error: 'Bath of Blood requires a Summoned Spirit with Vampire lore.' };
+        }
+        const ritualSpirits: EffectChoiceOption[] = [];
+        player.ritualZones.forEach((s, idx) => {
+          if (s && CARD_BY_ID[s.cardId]?.type === 'spirit') {
+            ritualSpirits.push({
+              instanceId: s.instanceId,
+              cardId: s.cardId,
+              ownerId: activeId,
+              slotIndex: idx,
+              sublabel: `Tribute from Ritual ${idx + 1}`,
+            });
+          }
+        });
+        if (ritualSpirits.length === 0) {
+          return { state: prevState, error: 'No Spirit in your Ritual Zone to Tribute.' };
+        }
+        card.usedAbilityThisTurn = true;
+        enqueueEffect(state, {
+          kind: 'TRIBUTE_HEAL_SUMMON',
+          playerId: activeId,
+          sourceCardId: def.id,
+          sourceCardName: def.name,
+          keywordTag: 'Tribute',
+          title: 'Bath of Blood — Tribute a Ritual Spirit!',
+          description: `Choose a Spirit in your Ritual Zone to Tribute and fully restore ${summonDef.name}'s Fortitude.`,
+          options: ritualSpirits,
+          allowSkip: true,
+        });
+        return { state };
+      }
+
+      if (def.id === 'recast') {
+        card.usedAbilityThisTurn = true;
+        resolveOnEnterEffects(state, activeId, card);
+        return { state };
+      }
+
       return { state: prevState, error: 'Use the Table Override drawer to resolve bespoke effects for this card.' };
     }
 
@@ -1971,9 +2697,9 @@ export function applyGameAction(
       const legalTargets = getLegalAttackTargets(state, activeId);
       if (action.targets.length === 0) return { state: prevState, error: 'Choose at least one target.' };
 
-      const dissValue = getKeywordValue(attackerDef, 'Dissipation');
+      const dissValue = getEffectiveDissipation(player, attackerDef);
       const maxTargets =
-        typeof dissValue === 'number' && action.targets.every((t) => t.zone === 'ritual')
+        dissValue > 1 && action.targets.every((t) => t.zone === 'ritual')
           ? dissValue
           : 1;
       if (action.targets.length > maxTargets) {

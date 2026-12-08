@@ -39,7 +39,6 @@ export const DeckBuilder: React.FC = () => {
   const [elFilter, setElFilter] = useState<Element | 'all'>('all');
   const [typeFilter, setTypeFilter] = useState<CardType | 'all'>('all');
   const [lvFilter, setLvFilter] = useState<number | 'all'>('all');
-  const [showSupplements, setShowSupplements] = useState(true);
   const [relaxedRules, setRelaxedRules] = useState(false);
   const [importCode, setImportCode] = useState('');
   const [showPrint, setShowPrint] = useState(false);
@@ -58,7 +57,6 @@ export const DeckBuilder: React.FC = () => {
   const filteredCards = useMemo(() => {
     const q = search.trim().toLowerCase();
     return ALL_CARDS.filter((c) => {
-      if (!showSupplements && c.isPlaytestSupplement) return false;
       if (elFilter !== 'all' && c.element !== elFilter) return false;
       if (typeFilter !== 'all' && c.type !== typeFilter) return false;
       if (lvFilter !== 'all' && c.level !== lvFilter) return false;
@@ -68,7 +66,7 @@ export const DeckBuilder: React.FC = () => {
       }
       return true;
     });
-  }, [search, elFilter, typeFilter, lvFilter, showSupplements, customCards]);
+  }, [search, elFilter, typeFilter, lvFilter, customCards]);
 
   const adjustQty = (cardId: string, delta: number) => {
     const def = CARD_BY_ID[cardId];
@@ -240,15 +238,6 @@ export const DeckBuilder: React.FC = () => {
                   </option>
                 ))}
               </select>
-
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.9rem', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={showSupplements}
-                  onChange={(e) => setShowSupplements(e.target.checked)}
-                />
-                Playtest Magic/Traps
-              </label>
             </div>
 
             <div
