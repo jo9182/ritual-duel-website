@@ -769,7 +769,7 @@
     "id": "supplement-briar-snare",
     "name": "Explosive Letter",
     "type": "trap",
-    "level": 1,
+    "level": 3,
     "element": "wood",
     "keywords": [{ "id": "Destruction" }],
     "effectText": "Triggered on destruction: Deal 3 damage to the attacking spirit and place 1 Revenge counter on it.",
