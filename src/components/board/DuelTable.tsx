@@ -272,7 +272,17 @@ export const DuelTable: React.FC = () => {
     <div className="duel-shell" onMouseOver={onArenaMouseOver} onMouseLeave={() => setHover(null)}>
       {(hoverCardDef || attackPreview) && !openPile && (
         <aside className="hover-preview" aria-hidden="true">
-          {hoverCardDef && <RitualCard card={hoverCardDef} scale="gallery" />}
+          {hoverCardDef && (
+            <RitualCard
+              card={hoverCardDef}
+              scale="gallery"
+              effectiveLevel={
+                hoverAttackRef
+                  ? getEffectiveCardLevel(viewState, hoverAttackRef.playerId, hoverCardDef)
+                  : getEffectiveCardLevel(viewState, selfId, hoverCardDef)
+              }
+            />
+          )}
           {attackPreview && (
             <div className="attack-preview">
               <strong>

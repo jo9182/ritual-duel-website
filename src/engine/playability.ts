@@ -218,16 +218,44 @@ export function getAttackPreview(
   const defSpeed =
     (hasSwiftstrikeNow(state, ref.playerId, targetDef) ? 1 : 0) - (cardHasKeyword(targetDef, 'Slowstrike') ? 1 : 0);
 
-  const kills = atk >= targetFort;
   const defImmortal = cardHasKeyword(targetDef, 'Immortal');
   const atkImmortal = cardHasKeyword(attackerDef, 'Immortal');
-  const defenderDies = kills && !defImmortal;
-  const defenderStrikesBack = !(poisonPre >= target.currentFortitude) && !(atkSpeed > defSpeed && defenderDies);
   const attackerFort = Math.max(0, attacker.currentFortitude);
-  const attackerDies = defenderStrikesBack && defPower >= attackerFort && !atkImmortal;
+  const poisonKills = poisonPre > 0 && poisonPre >= target.currentFortitude;
 
-  const overflowToOpponent = Math.max(0, atk - targetFort);
-  const overflowToSelf = defenderStrikesBack ? Math.max(0, defPower - attackerFort) : 0;
+  let defenderDies = false;
+  let attackerDies = false;
+  let overflowToOpponent = 0;
+  let overflowToSelf = 0;
+
+  if (poisonKills) {
+    defenderDies = !defImmortal;
+    overflowToOpponent = Math.max(0, atk);
+  } else if (atkSpeed > defSpeed) {
+    // Attacker strikes first
+    defenderDies = atk >= targetFort && !defImmortal;
+    overflowToOpponent = Math.max(0, atk - targetFort);
+    if (!defenderDies) {
+      attackerDies = defPower >= attackerFort && !atkImmortal;
+      overflowToSelf = Math.max(0, defPower - attackerFort);
+    }
+  } else if (defSpeed > atkSpeed) {
+    // Defender strikes first (e.g. Slowstrike attacker or Swiftstrike defender)
+    attackerDies = defPower >= attackerFort && !atkImmortal;
+    overflowToSelf = Math.max(0, defPower - attackerFort);
+    if (!attackerDies) {
+      defenderDies = atk >= targetFort && !defImmortal;
+      overflowToOpponent = Math.max(0, atk - targetFort);
+    }
+  } else {
+    // Simultaneous combat
+    defenderDies = atk >= targetFort && !defImmortal;
+    overflowToOpponent = Math.max(0, atk - targetFort);
+    attackerDies = defPower >= attackerFort && !atkImmortal;
+    overflowToSelf = Math.max(0, defPower - attackerFort);
+  }
+
+  const kills = poisonKills || (atk >= targetFort && !(defSpeed > atkSpeed && attackerDies));
 
   const notes: string[] = [];
   if (poisonPre) notes.push('Poisoned Crab deals 2 damage first.');

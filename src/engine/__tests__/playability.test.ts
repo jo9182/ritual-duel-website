@@ -114,4 +114,17 @@ describe('Attack preview', () => {
     expect(p?.kind).toBe('facedown');
     expect(p?.notes[0]).toContain('Trap');
   });
+
+  it('predicts no defender death or opponent overflow when defender strikes first and kills a Slowstrike attacker', () => {
+    const state = newState();
+    // Crusher Crab (Slowstrike, 14 ATK) damaged down to 2 FORT attacks Berry (9 ATK / 6 FORT, normal speed)
+    state.players.p1.summonZone = makeCard('s1', 'crusher-crab', true, 2);
+    state.players.p2.summonZone = makeCard('t1', 'berry-the-bounty-hunter', true, 6);
+    const view = sanitizeStateForPlayer(state, 'p1');
+    const p = getAttackPreview(view, 'p1', { playerId: 'p2', zone: 'summon', instanceId: 't1' });
+    expect(p?.attackerDies).toBe(true);
+    expect(p?.defenderDies).toBe(false);
+    expect(p?.overflowToOpponent).toBe(0);
+    expect(p?.overflowToSelf).toBeGreaterThan(0);
+  });
 });
