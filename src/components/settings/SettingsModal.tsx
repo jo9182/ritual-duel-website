@@ -39,13 +39,20 @@ export const SettingsModal: React.FC = () => {
           maxWidth: 520,
           width: '100%',
           maxHeight: '90vh',
-          overflowY: 'auto',
-          padding: '1.4rem',
           display: 'flex',
           flexDirection: 'column',
-          gap: '1.1rem',
+          overflow: 'hidden',
         }}
       >
+        <div
+          style={{
+            overflowY: 'auto',
+            padding: '1.4rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '1.1rem',
+          }}
+        >
         <div
           style={{
             display: 'flex',
@@ -207,6 +214,7 @@ export const SettingsModal: React.FC = () => {
           <button className="ink-btn ink-btn-primary" onClick={() => setSettingsOpen(false)}>
             Done
           </button>
+        </div>
         </div>
       </div>
     </div>

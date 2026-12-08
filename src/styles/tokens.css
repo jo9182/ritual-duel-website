@@ -108,17 +108,10 @@ textarea {
     radial-gradient(circle at 88% 82%, rgba(124, 88, 46, 0.17), transparent 46%),
     radial-gradient(circle at 50% 50%, rgba(255, 250, 238, 0.36), transparent 72%);
   border: 2px solid var(--ink-iron);
+  outline: 1px solid rgba(43, 35, 27, 0.25);
+  outline-offset: -7px;
   box-shadow: var(--shadow-parchment);
   border-radius: var(--radius-paper);
-}
-
-.parchment-sheet::after {
-  content: '';
-  position: absolute;
-  inset: 5px;
-  border: 1px solid rgba(43, 35, 27, 0.25);
-  pointer-events: none;
-  border-radius: 1px;
 }
 
 /* Hand-inked Buttons */
