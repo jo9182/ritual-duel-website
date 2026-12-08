@@ -674,7 +674,22 @@ function resolveTrapOnDestruction(
     const oppId = killer?.playerId ?? getOpponentIds(state, trapOwnerId)[0];
     if (oppId) {
       const opp = state.players[oppId];
-      const freeSlot = opp.ritualZones.findIndex((s) => s === null);
+      let freeSlot = opp.ritualZones.findIndex((s) => s === null);
+      if (freeSlot < 0) {
+        // Updated ruling: "if there is no free zone, make one through destruction."
+        const victimSlot = opp.ritualZones.findIndex((s) => s !== null && s.cardId !== 'false-gift');
+        const destroyIdx = victimSlot >= 0 ? victimSlot : 0;
+        const victim = opp.ritualZones[destroyIdx];
+        if (victim) {
+          addLog(
+            state,
+            `False Gift has no free zone — destroys ${CARD_BY_ID[victim.cardId]?.name ?? 'a Ritual card'} in ${opp.name}'s Ritual Zone ${destroyIdx + 1} to make room!`,
+            'effect'
+          );
+          destroyFieldCard(state, oppId, victim, 'ritual', destroyIdx);
+        }
+        freeSlot = opp.ritualZones.findIndex((s) => s === null);
+      }
       if (freeSlot >= 0) {
         const cIdx = owner.cemetery.findIndex((c) => c.instanceId === trapCard.instanceId);
         if (cIdx >= 0) {
@@ -687,8 +702,6 @@ function resolveTrapOnDestruction(
             'effect'
           );
         }
-      } else {
-        addLog(state, `False Gift triggered, but ${opp.name} had no free Ritual Zone.`, 'effect');
       }
     }
   } else if (def.id === 'possessed-pot') {

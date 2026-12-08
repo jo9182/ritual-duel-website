@@ -24,6 +24,7 @@
     "fortitude": 4,
     "keywords": [],
     "effectText": "As long as this card is face up in the ritual zone, your Summoned Spirit gains +2 attack.",
+    "quote": "Knock her in the nose, Boss!",
     "lore": ["Living spirit", "Jinn"],
     "art": { "filename": "Jinn_adviser.jpg" }
   },
@@ -451,7 +452,7 @@
     "level": 3,
     "element": "none",
     "keywords": [{ "id": "Destruction" }],
-    "effectText": "Place this card in your opponent's ritual area if there is a free zone. This card is treated as having the opposing (degenerating) element and the level of the Summoned Spirit.",
+    "effectText": "Place this card in your opponent's ritual area; if there is no free zone, make one through destruction. This card is treated as having the opposing (degenerating) element and the level of the Summoned Spirit.",
     "lore": ["Item"],
     "art": { "filename": "False_gift.jpg" }
   },
