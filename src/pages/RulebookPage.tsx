@@ -33,7 +33,7 @@ export const RulebookPage: React.FC = () => {
             <button className="ink-btn ink-btn-ghost" onClick={() => setRoute('home')}>
               <ArrowLeft size={16} /> Back
             </button>
-            <h1 style={{ fontSize: '2rem' }}>The Woods Wizard&apos;s Rulebook</h1>
+            <h1 style={{ fontSize: '2rem' }}>Dueling Rulebook</h1>
           </div>
           <span className="marginalia">Canonical Ritual Duel Rules Reference</span>
         </div>
