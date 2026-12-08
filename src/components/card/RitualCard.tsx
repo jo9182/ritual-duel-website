@@ -160,7 +160,9 @@ export const RitualCard: React.FC<RitualCardProps> = ({
         onContextMenu={handleContextMenu}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
-        title={onInspect ? `${card.name} (Right-click to inspect)` : card.name}
+        data-card-id={card.id}
+        data-instance-id={instance?.instanceId}
+        title={scale === 'board' || scale === 'hand' ? undefined : onInspect ? `${card.name} (Right-click to inspect)` : card.name}
       >
         <div
           className={`rcard rcard-classic scale-${scale} ${enablePrismGlaze ? '' : 'no-prism'}`}
@@ -286,7 +288,9 @@ export const RitualCard: React.FC<RitualCardProps> = ({
       onContextMenu={handleContextMenu}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
-      title={onInspect ? `${card.name} (Right-click to inspect)` : card.name}
+      data-card-id={card.id}
+      data-instance-id={instance?.instanceId}
+      title={scale === 'board' || scale === 'hand' ? undefined : onInspect ? `${card.name} (Right-click to inspect)` : card.name}
     >
       <div
         className={`rcard scale-${scale} ${enablePrismGlaze ? '' : 'no-prism'}`}

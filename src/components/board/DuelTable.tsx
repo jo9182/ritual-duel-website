@@ -16,6 +16,7 @@ import {
   isCombatUnlocked,
   isFatigued,
 } from '../../engine/queries';
+import { getAttackPreview, getHandPlayOptions } from '../../engine/playability';
 import { CombatTargetRef, GamePhase, isHiddenCard } from '../../engine/state';
 import { useGameStore } from '../../store/gameStore';
 import { CardBack, RitualCard } from '../card/RitualCard';
@@ -38,6 +39,7 @@ export const DuelTable: React.FC = () => {
     setInspectedCardId,
     setSettingsOpen,
     leaveMatch,
+    pushToast,
   } = useGameStore();
 
   const [selectedHandId, setSelectedHandId] = useState<string | null>(null);
@@ -49,6 +51,9 @@ export const DuelTable: React.FC = () => {
   const [openPile, setOpenPile] = useState<{ ownerId: string; pile: 'cemetery' | 'abyss' | 'deck' } | null>(null);
   const [xibalbaDmg, setXibalbaDmg] = useState(2);
   const [oppPentagramMode, setOppPentagramMode] = useState(true);
+  const [confirmConcede, setConfirmConcede] = useState(false);
+  const [hover, setHover] = useState<{ instanceId?: string; cardId?: string } | null>(null);
+  const [slotChoice, setSlotChoice] = useState<number | null>(null);
 
   if (!viewState) return null;
 
@@ -68,6 +73,10 @@ export const DuelTable: React.FC = () => {
   );
   const selectedHandDef =
     selectedHandCard && !isHiddenCard(selectedHandCard) ? CARD_BY_ID[selectedHandCard.cardId] : null;
+  const handOptions =
+    selectedHandCard && !isHiddenCard(selectedHandCard)
+      ? getHandPlayOptions(viewState, selfId, selectedHandCard)
+      : null;
 
   const legalAttackTargets = useMemo(() => {
     if (!isMyTurn || viewState.phase !== 'COMBAT' || viewState.pendingCombat) return [];
@@ -94,10 +103,24 @@ export const DuelTable: React.FC = () => {
     setPendingHandIntent(null);
     setSelectedRitualSlot(null);
     setSelectedSummon(false);
+    setSlotChoice(null);
   };
 
   const handleClickOwnRitualSlot = (slotIdx: number) => {
     const slot = self.ritualZones[slotIdx];
+    // Tap-to-play: a hand card is selected and the player taps any empty Ritual Zone
+    if (selectedHandId && slot === null && !pendingHandIntent && handOptions) {
+      if (handOptions.set.ok && handOptions.faceUp.ok) {
+        // Both are possible: ask which one (irreversible, so don't guess)
+        setSlotChoice(slotIdx);
+      } else if (handOptions.set.ok) {
+        dispatchGameAction({ type: 'SET_IN_RITUAL', handInstanceId: selectedHandId, slotIndex: slotIdx });
+        clearSelection();
+      } else {
+        pushToast(handOptions.set.reason ?? "You can't play that card right now.", 'error');
+      }
+      return;
+    }
     if (pendingHandIntent && selectedHandId && slot === null) {
       dispatchGameAction({
         type: pendingHandIntent === 'set' ? 'SET_IN_RITUAL' : 'PLAY_TO_RITUAL',
@@ -119,9 +142,13 @@ export const DuelTable: React.FC = () => {
   };
 
   const handleClickOwnSummon = () => {
-    if (selectedHandId && selectedHandDef?.type === 'spirit' && self.summonZone === null && isMyTurn && viewState.phase === 'LAY') {
-      dispatchGameAction({ type: 'SUMMON_FROM_HAND', handInstanceId: selectedHandId });
-      clearSelection();
+    if (selectedHandId && selectedHandDef && self.summonZone === null && handOptions) {
+      if (handOptions.summon.ok) {
+        dispatchGameAction({ type: 'SUMMON_FROM_HAND', handInstanceId: selectedHandId });
+        clearSelection();
+      } else {
+        pushToast(handOptions.summon.reason ?? "You can't summon that right now.", 'error');
+      }
       return;
     }
     if (selectedRitualSlot !== null && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed) {
@@ -136,9 +163,13 @@ export const DuelTable: React.FC = () => {
   };
 
   const handleClickOwnLand = () => {
-    if (selectedHandId && selectedHandDef && cardHasLore(selectedHandDef, 'Land') && isMyTurn && viewState.phase === 'LAY') {
-      dispatchGameAction({ type: 'PLAY_LAND', handInstanceId: selectedHandId });
-      clearSelection();
+    if (selectedHandId && selectedHandDef && handOptions && cardHasLore(selectedHandDef, 'Land')) {
+      if (handOptions.land.ok) {
+        dispatchGameAction({ type: 'PLAY_LAND', handInstanceId: selectedHandId });
+        clearSelection();
+      } else {
+        pushToast(handOptions.land.reason ?? "You can't play that Land right now.", 'error');
+      }
     } else if (self.landZone && !isHiddenCard(self.landZone)) {
       setInspectedCardId(self.landZone.cardId);
     }
@@ -220,8 +251,76 @@ export const DuelTable: React.FC = () => {
     return 'Next Phase';
   };
 
+  // Hover preview (large card + combat prediction) driven by event delegation on data attributes
+  const hoverCardDef = hover?.cardId ? CARD_BY_ID[hover.cardId] : undefined;
+  const hoverAttackRef = hover?.instanceId
+    ? legalAttackTargets.find((t) => t.instanceId === hover.instanceId)
+    : undefined;
+  const attackPreview = hoverAttackRef ? getAttackPreview(viewState, selfId, hoverAttackRef) : null;
+
+  const onArenaMouseOver = (e: React.MouseEvent) => {
+    const el = (e.target as HTMLElement).closest?.('[data-instance-id], [data-card-id]') as HTMLElement | null;
+    const next = el
+      ? { instanceId: el.dataset.instanceId || undefined, cardId: el.dataset.cardId || undefined }
+      : null;
+    setHover((prev) =>
+      prev?.instanceId === next?.instanceId && prev?.cardId === next?.cardId ? prev : next
+    );
+  };
+
   return (
-    <div className="duel-shell">
+    <div className="duel-shell" onMouseOver={onArenaMouseOver} onMouseLeave={() => setHover(null)}>
+      {(hoverCardDef || attackPreview) && !openPile && (
+        <aside className="hover-preview" aria-hidden="true">
+          {hoverCardDef && <RitualCard card={hoverCardDef} scale="gallery" />}
+          {attackPreview && (
+            <div className="attack-preview">
+              <strong>
+                <Swords size={13} /> Attack {attackPreview.targetName}?
+              </strong>
+              {attackPreview.kind === 'spirit' && (
+                <>
+                  <div>
+                    Your {attackPreview.atk} ATK vs {attackPreview.targetFort} FORT:{' '}
+                    <b className={attackPreview.defenderDies ? 'good' : ''}>
+                      {attackPreview.defenderDies ? 'it is destroyed' : 'it survives'}
+                    </b>
+                  </div>
+                  <div>
+                    Counter-strike {attackPreview.defenderAtk} ATK:{' '}
+                    <b className={attackPreview.attackerDies ? 'bad' : 'good'}>
+                      {attackPreview.attackerDies
+                        ? `${attackPreview.attackerName} is destroyed`
+                        : `${attackPreview.attackerName} survives`}
+                    </b>
+                  </div>
+                  <div>
+                    Overflow to them:{' '}
+                    <b className={attackPreview.overflowToOpponent > 0 ? 'good' : ''}>
+                      {attackPreview.overflowToOpponent > 0 ? `-${attackPreview.overflowToOpponent}` : '0'}
+                    </b>
+                    {attackPreview.lethalToOpponent && <b className="good"> LETHAL!</b>}
+                  </div>
+                  <div>
+                    Overflow to you:{' '}
+                    <b className={attackPreview.overflowToSelf > 0 ? 'bad' : ''}>
+                      {attackPreview.overflowToSelf > 0 ? `-${attackPreview.overflowToSelf}` : '0'}
+                    </b>
+                    {attackPreview.lethalToSelf && <b className="bad"> LETHAL!</b>}
+                  </div>
+                </>
+              )}
+              {attackPreview.kind === 'nonspirit' && <div>Your {attackPreview.atk} ATK shatters it.</div>}
+              {attackPreview.notes.map((n) => (
+                <div key={n} className="marginalia">
+                  {n}
+                </div>
+              ))}
+              <div className="marginalia">Estimate: ignores traps and blockers.</div>
+            </div>
+          )}
+        </aside>
+      )}
       {/* Top Bar */}
       <header className="parchment-sheet duel-topbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
@@ -280,16 +379,40 @@ export const DuelTable: React.FC = () => {
             </button>
           )}
 
-          {viewState.phase !== 'GAME_OVER' && (
-            <button
-              className="ink-btn ink-btn-ghost"
-              style={{ padding: '0.3rem 0.55rem' }}
-              title="Concede Duel"
-              onClick={() => dispatchGameAction({ type: 'FORFEIT' })}
-            >
-              <Flag size={14} />
-            </button>
-          )}
+          {viewState.phase !== 'GAME_OVER' &&
+            (confirmConcede ? (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <span className="marginalia" style={{ color: 'var(--wax-crimson)', fontWeight: 700 }}>
+                  Concede?
+                </span>
+                <button
+                  className="ink-btn ink-btn-crimson"
+                  style={{ padding: '0.3rem 0.55rem', fontSize: '0.82rem' }}
+                  onClick={() => {
+                    setConfirmConcede(false);
+                    dispatchGameAction({ type: 'FORFEIT' });
+                  }}
+                >
+                  Yes, concede
+                </button>
+                <button
+                  className="ink-btn ink-btn-ghost"
+                  style={{ padding: '0.3rem 0.55rem', fontSize: '0.82rem' }}
+                  onClick={() => setConfirmConcede(false)}
+                >
+                  Keep playing
+                </button>
+              </span>
+            ) : (
+              <button
+                className="ink-btn ink-btn-ghost"
+                style={{ padding: '0.3rem 0.55rem' }}
+                title="Concede Duel"
+                onClick={() => setConfirmConcede(true)}
+              >
+                <Flag size={14} />
+              </button>
+            ))}
         </div>
       </header>
 
@@ -518,7 +641,7 @@ export const DuelTable: React.FC = () => {
 
                 {/* Opponent Land in upper-right corner */}
                 {opp.landZone && !isHiddenCard(opp.landZone) && (
-                  <div className="pentagram-node" style={{ left: '94%', top: '18%' }}>
+                <div className="pentagram-node" data-instance-id={opp.landZone.instanceId} style={{ left: '94%', top: '18%' }}>
                     <RitualCard
                       card={CARD_BY_ID[opp.landZone.cardId]}
                       scale="board"
@@ -538,7 +661,7 @@ export const DuelTable: React.FC = () => {
 
                 {/* Opponent Center Summon Zone */}
                 <div className="pentagram-node" style={{ left: '50%', top: '50%', zIndex: 5 }}>
-                  <div className="zone-slot-box summon-slot">
+                  <div className="zone-slot-box summon-slot" data-instance-id={opp.summonZone?.instanceId}>
                     {opp.summonZone && !isHiddenCard(opp.summonZone) ? (
                       <RitualCard
                         card={CARD_BY_ID[opp.summonZone.cardId]}
@@ -578,7 +701,7 @@ export const DuelTable: React.FC = () => {
                     : null;
                   return (
                     <div key={pt.label} className="pentagram-node" style={{ left: `${pt.x}%`, top: `${pt.y}%` }}>
-                      <div className="zone-slot-box">
+                      <div className="zone-slot-box" data-instance-id={slot?.instanceId}>
                         {slot === null ? (
                           <span className="zone-slot-label">{pt.label}</span>
                         ) : !isHiddenCard(slot) ? (
@@ -616,7 +739,7 @@ export const DuelTable: React.FC = () => {
             <div className="opp-zones-row">
               {/* Opponent Land */}
               {opp.landZone && !isHiddenCard(opp.landZone) && (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                <div data-instance-id={opp.landZone.instanceId} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
                   <span style={{ fontSize: '0.68rem', fontFamily: 'var(--font-display)' }}>LAND</span>
                   <RitualCard
                     card={CARD_BY_ID[opp.landZone.cardId]}
@@ -640,7 +763,7 @@ export const DuelTable: React.FC = () => {
                 <span style={{ fontSize: '0.68rem', fontFamily: 'var(--font-display)', color: 'var(--wax-crimson)' }}>
                   SUMMON ZONE
                 </span>
-                <div className="zone-slot-box summon-slot">
+                <div className="zone-slot-box summon-slot" data-instance-id={opp.summonZone?.instanceId}>
                   {opp.summonZone && !isHiddenCard(opp.summonZone) ? (
                     <RitualCard
                       card={CARD_BY_ID[opp.summonZone.cardId]}
@@ -676,7 +799,7 @@ export const DuelTable: React.FC = () => {
                     <span style={{ fontSize: '0.68rem', fontFamily: 'var(--font-display)', color: 'var(--ink-faded)' }}>
                       R{idx + 1}
                     </span>
-                    <div className="zone-slot-box">
+                    <div className="zone-slot-box" data-instance-id={slot?.instanceId}>
                       {slot === null ? (
                         <span className="zone-slot-label">—</span>
                       ) : !isHiddenCard(slot) ? (
@@ -791,16 +914,9 @@ export const DuelTable: React.FC = () => {
             playerId={selfId}
             selectedRitualSlot={selectedRitualSlot}
             selectedSummon={selectedSummon}
-            canDropToRitual={Boolean(pendingHandIntent && selectedHandId) || (selectedSummon && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed)}
+            canDropToRitual={Boolean((selectedHandId && handOptions?.set.ok) || (pendingHandIntent && selectedHandId)) || (selectedSummon && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed)}
             canDropToSummon={
-              Boolean(
-                selectedHandId &&
-                  selectedHandDef?.type === 'spirit' &&
-                  self.summonZone === null &&
-                  isMyTurn &&
-                  viewState.phase === 'LAY' &&
-                  !self.turnBudgets.summonUsed
-              ) ||
+              Boolean(selectedHandId && handOptions?.summon.ok && self.summonZone === null) ||
               Boolean(
                 selectedRitualSlot !== null &&
                   isMyTurn &&
@@ -808,14 +924,7 @@ export const DuelTable: React.FC = () => {
                   !self.turnBudgets.shiftUsed
               )
             }
-            canDropToLand={Boolean(
-              selectedHandId &&
-                selectedHandDef &&
-                cardHasLore(selectedHandDef, 'Land') &&
-                isMyTurn &&
-                viewState.phase === 'LAY' &&
-                !self.turnBudgets.landUsed
-            )}
+            canDropToLand={Boolean(selectedHandId && handOptions?.land.ok)}
             canDrawFromDeck={canDrawFromDeck}
             onClickRitualSlot={handleClickOwnRitualSlot}
             onClickSummonSlot={handleClickOwnSummon}
@@ -827,6 +936,39 @@ export const DuelTable: React.FC = () => {
             onOpenPile={(pile) => setOpenPile({ ownerId: selfId, pile })}
             onInspect={setInspectedCardId}
           />
+
+          {/* Tap-to-play chooser: shown when both Set and Play Face-Up are possible for the tapped zone */}
+          {slotChoice !== null && selectedHandDef && selectedHandId && handOptions && (
+            <div className="context-action-bar" style={{ background: '#eef6ea' }}>
+              <span>
+                <strong>Ritual Zone {slotChoice + 1}:</strong> how do you want to place{' '}
+                <strong>{selectedHandDef.name}</strong>?
+              </span>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  className="ink-btn ink-btn-primary"
+                  onClick={() => {
+                    dispatchGameAction({ type: 'PLAY_TO_RITUAL', handInstanceId: selectedHandId, slotIndex: slotChoice });
+                    clearSelection();
+                  }}
+                >
+                  Play Face-Up
+                </button>
+                <button
+                  className="ink-btn"
+                  onClick={() => {
+                    dispatchGameAction({ type: 'SET_IN_RITUAL', handInstanceId: selectedHandId, slotIndex: slotChoice });
+                    clearSelection();
+                  }}
+                >
+                  Set Face-Down
+                </button>
+                <button className="ink-btn ink-btn-ghost" onClick={() => setSlotChoice(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Contextual Action Bar for Selected Hand or Field Card */}
           {(selectedHandDef || selectedRitualDef || activeFieldCardForAbility) && (
@@ -842,6 +984,11 @@ export const DuelTable: React.FC = () => {
                       <span style={{ marginLeft: 8, color: 'var(--herb-green)', fontWeight: 700 }}>
                         → Click any glowing Ritual Zone slot on the pentagram!
                       </span>
+                    )}
+                    {isMyTurn && viewState.phase === 'LAY' && !pendingHandIntent && handOptions && handOptions.reasons.length > 0 && (
+                      <div className="marginalia" style={{ color: 'var(--wax-crimson)', marginTop: 2 }}>
+                        {handOptions.reasons.join(' · ')}
+                      </div>
                     )}
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1074,10 +1221,20 @@ export const DuelTable: React.FC = () => {
                   if (isHiddenCard(c)) return <CardBack key={c.instanceId} scale="hand" />;
                   const def = CARD_BY_ID[c.cardId];
                   const effLv = getEffectiveCardLevel(viewState, selfId, def);
-                  const canPlay = isMyTurn && viewState.phase === 'LAY' && effLv <= selfRitualLevel;
+                  const opts = getHandPlayOptions(viewState, selfId, c);
+                  const canPlay = opts.summon.ok || opts.land.ok || opts.faceUp.ok;
+                  const showHint = isMyTurn && viewState.phase === 'LAY' && !canPlay;
+                  const fullHint = showHint
+                    ? `${opts.set.ok ? 'Can only be Set: ' : ''}${opts.reasons[0] ?? ''}`
+                    : '';
+                  const shortHint = fullHint.split('. ')[0];
                   return (
-                    <RitualCard
+                    <div
                       key={c.instanceId}
+                      className="hand-card-slot"
+                      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}
+                    >
+                    <RitualCard
                       card={def}
                       scale="hand"
                       instance={c}
@@ -1088,10 +1245,21 @@ export const DuelTable: React.FC = () => {
                         setSelectedRitualSlot(null);
                         setSelectedSummon(false);
                         setPendingHandIntent(null);
+                        setSlotChoice(null);
                         setSelectedHandId(selectedHandId === c.instanceId ? null : c.instanceId);
                       }}
                       onInspect={setInspectedCardId}
                     />
+                    {showHint && shortHint && (
+                      <span
+                        className="marginalia"
+                        title={fullHint}
+                        style={{ maxWidth: 154, textAlign: 'center', fontSize: '0.72rem', lineHeight: 1.15, color: 'var(--ink-faded)' }}
+                      >
+                        {shortHint}
+                      </span>
+                    )}
+                    </div>
                   );
                 })
               )}

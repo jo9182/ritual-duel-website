@@ -526,3 +526,38 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---- Hover preview + combat prediction (only on devices with real hover and enough room) ---- */
+.hover-preview {
+  display: none;
+}
+@media (hover: hover) and (min-width: 1180px) {
+  .hover-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    position: fixed;
+    left: 12px;
+    top: 76px;
+    z-index: 600;
+    pointer-events: none;
+    max-width: 240px;
+  }
+}
+.attack-preview {
+  background: #fbf6ea;
+  border: 2px solid var(--ink-black);
+  border-radius: 4px;
+  box-shadow: 3px 3px 0 rgba(25, 21, 17, 0.5);
+  padding: 0.5rem 0.65rem;
+  font-size: 0.82rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.attack-preview b.good {
+  color: var(--herb-green);
+}
+.attack-preview b.bad {
+  color: var(--wax-crimson);
+}
