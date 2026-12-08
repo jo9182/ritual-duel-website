@@ -201,14 +201,14 @@ export const LandingGrimoire: React.FC = () => {
               <h2 style={{ fontSize: '1.22rem' }}>Solo &amp; Local</h2>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-              <label style={{ fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.5rem' }}>
+              <label style={{ fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
                 <span style={{ fontFamily: 'var(--font-display)', color: 'var(--ink-sepia)' }}>
                   OPPONENT DECK
                 </span>
                 <select
                   className="ink-input"
-                  style={{ fontSize: '0.88rem' }}
+                  style={{ fontSize: '0.88rem', width: '100%', minWidth: 0, textOverflow: 'ellipsis' }}
                   value={p2DeckId}
                   onChange={(e) => setP2DeckId(e.target.value)}
                 >
@@ -220,13 +220,13 @@ export const LandingGrimoire: React.FC = () => {
                 </select>
               </label>
 
-              <label style={{ fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <label style={{ fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
                 <span style={{ fontFamily: 'var(--font-display)', color: 'var(--ink-sepia)' }}>
                   CPU STYLE
                 </span>
                 <select
                   className="ink-input"
-                  style={{ fontSize: '0.88rem' }}
+                  style={{ fontSize: '0.88rem', width: '100%', minWidth: 0, textOverflow: 'ellipsis' }}
                   value={cpuDifficulty}
                   onChange={(e) => setCpuDifficulty(e.target.value as CpuDifficulty)}
                 >
