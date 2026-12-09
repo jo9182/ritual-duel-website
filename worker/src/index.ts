@@ -2,6 +2,7 @@ import { CardDefinitionSchema } from '../../src/data/cardLoader';
 import { GameFormat } from '../../src/engine/state';
 import { LobbyDirectoryDO } from './lobbyDO';
 import { Env, RitualRoomDO } from './roomDO';
+import { syncCardsFromGoogleSheet } from './sheetSync';
 
 export { LobbyDirectoryDO, RitualRoomDO };
 
@@ -40,10 +41,62 @@ export default {
             'public-lobby',
             'quick-match',
             'd1-decks-cards',
+            'official-sheet-sync',
           ],
         },
         { headers: CORS_HEADERS }
       );
+    }
+
+    // ---- LIVE OFFICIAL CARD LIST (GOOGLE SHEET -> D1 SYNC) ----
+    if (url.pathname === '/api/official-cards' && request.method === 'GET') {
+      const row = await env.DB.prepare(
+        `SELECT cards_json, card_count, synced_at FROM official_card_sync WHERE id = 'latest'`
+      ).first<{ cards_json: string; card_count: number; synced_at: number }>();
+      if (!row) {
+        return Response.json(
+          { cards: null, syncedAt: null, cardCount: 0 },
+          { headers: CORS_HEADERS }
+        );
+      }
+      return Response.json(
+        {
+          cards: JSON.parse(row.cards_json),
+          syncedAt: row.synced_at,
+          cardCount: row.card_count,
+        },
+        { headers: CORS_HEADERS }
+      );
+    }
+
+    if (url.pathname === '/api/official-cards/sync' && request.method === 'POST') {
+      try {
+        const result = await syncCardsFromGoogleSheet();
+        const now = Date.now();
+        await env.DB.prepare(
+          `INSERT OR REPLACE INTO official_card_sync (id, cards_json, card_count, synced_at)
+           VALUES ('latest', ?, ?, ?)`
+        )
+          .bind(JSON.stringify(result.cards), result.cards.length, now)
+          .run();
+        return Response.json(
+          {
+            ok: true,
+            cardCount: result.cards.length,
+            totalParsed: result.totalParsed,
+            addedIds: result.addedIds,
+            updatedIds: result.updatedIds,
+            syncedAt: now,
+            cards: result.cards,
+          },
+          { headers: CORS_HEADERS }
+        );
+      } catch (err) {
+        return Response.json(
+          { error: err instanceof Error ? err.message : 'Sheet sync failed.' },
+          { status: 502, headers: CORS_HEADERS }
+        );
+      }
     }
 
     // ---- D1 SHARED DECKS API ----
@@ -269,5 +322,19 @@ export default {
     }
 
     return new Response('Not Found', { status: 404, headers: CORS_HEADERS });
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    try {
+      const result = await syncCardsFromGoogleSheet();
+      await env.DB.prepare(
+        `INSERT OR REPLACE INTO official_card_sync (id, cards_json, card_count, synced_at)
+         VALUES ('latest', ?, ?, ?)`
+      )
+        .bind(JSON.stringify(result.cards), result.cards.length, Date.now())
+        .run();
+    } catch {
+      // Non-fatal; next scheduled run will retry
+    }
   },
 } satisfies ExportedHandler<Env>;

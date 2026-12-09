@@ -81,10 +81,12 @@ export const CARD_BY_ID: Record<string, CardDefinition> = Object.fromEntries(
 
 const remotePeerCards = new Map<string, CardDefinition>();
 let localCustomCards: CardDefinition[] = [];
+let liveOfficialCards: CardDefinition[] | null = null;
 
 function rebuildCardRegistry(): void {
+  const baseOfficial = liveOfficialCards ?? BUILTIN_CARDS;
   const map: Record<string, CardDefinition> = {};
-  for (const c of BUILTIN_CARDS) map[c.id] = c;
+  for (const c of baseOfficial) map[c.id] = c;
   for (const c of localCustomCards) map[c.id] = c;
   for (const c of remotePeerCards.values()) {
     if (!map[c.id]) map[c.id] = c;
@@ -96,7 +98,16 @@ function rebuildCardRegistry(): void {
   Object.assign(CARD_BY_ID, map);
 
   ALL_CARDS.length = 0;
-  ALL_CARDS.push(...VISIBLE_BUILTIN_CARDS, ...localCustomCards);
+  ALL_CARDS.push(...baseOfficial.filter((c) => !c.hidden), ...localCustomCards);
+}
+
+/** Overlays live official cards synced from Jonah's Google Sheet via Cloudflare D1 */
+export function applyLiveOfficialCards(cards: CardDefinition[]): number {
+  const parsed = CardListSchema.safeParse(cards);
+  if (!parsed.success || parsed.data.length === 0) return 0;
+  liveOfficialCards = parsed.data;
+  rebuildCardRegistry();
+  return parsed.data.filter((c) => !c.hidden).length;
 }
 
 export function loadSavedCustomCards(): CardDefinition[] {

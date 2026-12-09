@@ -1,5 +1,5 @@
 import React from 'react';
-import { Settings, Volume2, X } from 'lucide-react';
+import { RefreshCw, Settings, Volume2, X } from 'lucide-react';
 import { playTableSfx, SfxKind } from '../../audio/tableSfx';
 import { useGameStore } from '../../store/gameStore';
 import { CardStyleToggle } from '../card/CardStyleToggle';
@@ -13,6 +13,9 @@ export const SettingsModal: React.FC = () => {
     updateSettings,
     playerName,
     setPlayerName,
+    officialSyncAt,
+    syncingOfficialCards,
+    syncOfficialSheetNow,
   } = useGameStore();
 
   if (!settingsOpen) return null;
@@ -149,6 +152,42 @@ export const SettingsModal: React.FC = () => {
           <span style={{ fontSize: '0.86rem', color: 'var(--ink-sepia)' }}>
             Choose between the parchment-ink <strong>Unicursal Seal</strong> (left gets left + bottom; right gets right + top) and the{' '}
             <strong>Side-by-Side 3+3 Hexagram</strong> (3 points on each side).
+          </span>
+        </div>
+
+        {/* Live Official Card List Sync (Jonah's Google Sheet -> Cloudflare D1) */}
+        <div
+          style={{
+            padding: '0.8rem',
+            background: 'rgba(255, 250, 238, 0.72)',
+            border: '1.5px solid var(--ink-iron)',
+            borderRadius: 4,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.85rem' }}>
+            OFFICIAL CARD LIST (GOOGLE SHEET SYNC)
+          </strong>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <span className="marginalia" style={{ fontSize: '0.84rem' }}>
+              {officialSyncAt
+                ? `Last synced: ${new Date(officialSyncAt).toLocaleString()}`
+                : 'Auto-syncs every 30 minutes from Card list RD'}
+            </span>
+            <button
+              type="button"
+              className="ink-btn ink-btn-primary"
+              style={{ fontSize: '0.82rem', padding: '0.32rem 0.75rem' }}
+              disabled={syncingOfficialCards}
+              onClick={syncOfficialSheetNow}
+            >
+              <RefreshCw size={14} /> {syncingOfficialCards ? 'Syncing...' : 'Sync Now'}
+            </button>
+          </div>
+          <span style={{ fontSize: '0.84rem', color: 'var(--ink-sepia)' }}>
+            Pulls the latest card stats, wording, and new cards straight from Jonah&apos;s Google Sheet into Cloudflare D1 for all players.
           </span>
         </div>
 

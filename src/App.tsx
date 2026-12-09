@@ -22,9 +22,15 @@ export const App: React.FC = () => {
     joinOnlineRoom,
     saveDeck,
     saveCustomCard,
+    loadLiveOfficialCards,
     setRoute,
     pushToast,
   } = useGameStore();
+
+  // Pull latest official cards synced from Jonah's Google Sheet via Cloudflare D1
+  useEffect(() => {
+    loadLiveOfficialCards();
+  }, [loadLiveOfficialCards]);
 
   // Auto-join #join=ROOM-CODE or auto-import #deck=DECK-CODE from shared links / QR seals
   useEffect(() => {

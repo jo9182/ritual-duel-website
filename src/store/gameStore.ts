@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import {
+  applyLiveOfficialCards,
   clearRemotePeerCards,
   getCustomCardsUsedInDeck,
   loadSavedCustomCards,
   persistCustomCards,
   registerRemotePeerCards,
 } from '../data/cardLoader';
+import { fetchLiveOfficialCards, triggerOfficialSheetSync } from '../net/cloudApi';
 import { PRESET_DECKS } from '../data/presetDecks';
 import { chooseNextCpuAction, CpuDifficulty } from '../engine/cpuAi';
 import { applyGameAction, createInitialGameState } from '../engine/reducer';
@@ -153,9 +155,14 @@ interface GameStoreState {
   deleteDeck: (id: string) => void;
   resetPresetDecks: () => void;
 
-  // Custom Cards (Card Forge)
+  // Custom Cards (Card Forge) & Live Official Sheet Sync
   customCards: CardDefinition[];
   forgeSeedCardId: string | null;
+  officialSyncAt: number | null;
+  officialCardsVersion: number;
+  syncingOfficialCards: boolean;
+  loadLiveOfficialCards: () => Promise<void>;
+  syncOfficialSheetNow: () => Promise<void>;
   saveCustomCard: (card: CardDefinition) => void;
   deleteCustomCard: (cardId: string) => void;
   openInForge: (seedCardId?: string | null) => void;
@@ -706,6 +713,43 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     customCards: initialCustomCards,
     forgeSeedCardId: null,
+    officialSyncAt: null,
+    officialCardsVersion: 0,
+    syncingOfficialCards: false,
+
+    loadLiveOfficialCards: async () => {
+      try {
+        const { cards, syncedAt } = await fetchLiveOfficialCards();
+        if (cards && cards.length > 0) {
+          applyLiveOfficialCards(cards);
+          set((s) => ({
+            officialSyncAt: syncedAt,
+            officialCardsVersion: s.officialCardsVersion + 1,
+          }));
+        }
+      } catch {
+        // Offline or unreachable: stay on bundled cards.json
+      }
+    },
+
+    syncOfficialSheetNow: async () => {
+      set({ syncingOfficialCards: true });
+      try {
+        const res = await triggerOfficialSheetSync();
+        applyLiveOfficialCards(res.cards);
+        set((s) => ({
+          officialSyncAt: res.syncedAt,
+          officialCardsVersion: s.officialCardsVersion + 1,
+          syncingOfficialCards: false,
+        }));
+        pushToast(
+          `Synced ${res.totalParsed} cards from Card list RD (${res.addedIds.length} new, ${res.updatedIds.length} updated)!`
+        );
+      } catch (err) {
+        set({ syncingOfficialCards: false });
+        pushToast(err instanceof Error ? err.message : 'Google Sheet sync failed.', 'error');
+      }
+    },
 
     saveCustomCard: (card) => {
       const tagged: CardDefinition = { ...card, isCustom: true };

@@ -110,3 +110,43 @@ export async function listSharedCards(): Promise<SharedCardEntry[]> {
   const data = (await res.json()) as { cards?: SharedCardEntry[] };
   return Array.isArray(data.cards) ? data.cards : [];
 }
+
+export async function fetchLiveOfficialCards(): Promise<{
+  cards: CardDefinition[] | null;
+  syncedAt: number | null;
+}> {
+  const base = getConfiguredWorkerUrl();
+  if (!base) return { cards: null, syncedAt: null };
+  const res = await fetch(`${base}/api/official-cards`);
+  if (!res.ok) return { cards: null, syncedAt: null };
+  const data = (await res.json()) as { cards?: CardDefinition[] | null; syncedAt?: number | null };
+  return {
+    cards: Array.isArray(data.cards) ? data.cards : null,
+    syncedAt: typeof data.syncedAt === 'number' ? data.syncedAt : null,
+  };
+}
+
+export async function triggerOfficialSheetSync(): Promise<{
+  ok: boolean;
+  cardCount: number;
+  totalParsed: number;
+  addedIds: string[];
+  updatedIds: string[];
+  syncedAt: number;
+  cards: CardDefinition[];
+}> {
+  const res = await fetch(`${apiBase()}/api/official-cards/sync`, { method: 'POST' });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || `Sheet sync failed (${res.status})`);
+  }
+  return (await res.json()) as {
+    ok: boolean;
+    cardCount: number;
+    totalParsed: number;
+    addedIds: string[];
+    updatedIds: string[];
+    syncedAt: number;
+    cards: CardDefinition[];
+  };
+}

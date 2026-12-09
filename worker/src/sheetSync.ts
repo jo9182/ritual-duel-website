@@ -1,0 +1,299 @@
+import { BUILTIN_CARDS, CardDefinitionSchema } from '../../src/data/cardLoader';
+import { CardDefinition, CardKeyword, Element, KeywordId } from '../../src/types/card';
+
+export const OFFICIAL_SHEET_ID = '15Wy79UBei-aBJg5jzYeuuy3_TGANhfGaBTKvKq5V3pY';
+export const OFFICIAL_SHEET_CSV_URL = `https://docs.google.com/spreadsheets/d/${OFFICIAL_SHEET_ID}/gviz/tq?tqx=out:csv&gid=0`;
+
+/** RFC-4180 compliant CSV parser that properly handles quoted multi-line fields and escaped quotes */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r') {
+      if (text[i + 1] === '\n') i++;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function slugify(str: string): string {
+  return str
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+function parseElement(rawEl: string): Element {
+  const lower = rawEl.toLowerCase();
+  for (const el of ['fire', 'wood', 'earth', 'metal', 'water'] as const) {
+    if (lower.startsWith(el)) return el;
+  }
+  return 'none';
+}
+
+function parseLevel(rawLv: string): 1 | 2 | 3 | 4 | 5 {
+  const m = rawLv.match(/(\d)/);
+  const n = m ? Number(m[1]) : 1;
+  return Math.min(5, Math.max(1, n)) as 1 | 2 | 3 | 4 | 5;
+}
+
+function detectKeywords(text: string, lore: string[]): CardKeyword[] {
+  const found: CardKeyword[] = [];
+  const add = (id: KeywordId, value?: string | number) => {
+    if (!found.some((k) => k.id === id)) {
+      found.push(value !== undefined ? { id, value } : { id });
+    }
+  };
+  const checks: [KeywordId, RegExp][] = [
+    ['Landbreaker', /\blandbreaker\b/i],
+    ['Recall', /\brecall\b/i],
+    ['Dredge', /\bdredge\b/i],
+    ['Call', /\bcall\b/i],
+    ['Healing', /\bhealing\b/i],
+    ['Blocker', /\bblocker\b/i],
+    ['Slowstrike', /\bslowstrike\b/i],
+    ['Swiftstrike', /\bswiftstrike\b/i],
+    ['Vendetta', /\bvendetta\b/i],
+    ['Unblockable', /\bunblockable\b/i],
+    ['Tribute', /\btribute\b/i],
+    ['Lifelink', /\blifelink\b/i],
+    ['Soullink', /\bsoullink\b/i],
+    ['Unhealable', /\bunheal(able|ing)\b/i],
+    ['Immortal', /\bimmortal\b/i],
+    ['Transform', /\btransform\b/i],
+    ['Destruction', /\bdestruction\b/i],
+  ];
+  for (const [id, re] of checks) {
+    if (re.test(text)) add(id);
+  }
+  const diss = text.match(/dissipation\s+(\d+)/i);
+  if (diss) add('Dissipation', Number(diss[1]));
+  const scry = text.match(/scry\s+(\d+)/i);
+  if (scry) add('Scry', Number(scry[1]));
+  const mill = text.match(/mill\s+(\d+)/i);
+  if (mill) add('Mill', Number(mill[1]));
+  const swarm = text.match(/swarming\s*[*_\s]*([a-z0-9-]+)/i);
+  if (swarm) add('Swarming', swarm[1]);
+  const trans = text.match(/transformation\s*\(([^)]+)\)/i);
+  if (trans) add('Transformation', trans[1].trim());
+  const gear = text.match(/gear\s*[\[(]([^\]\)]+)[\])]/i);
+  if (gear) add('Gear', gear[1].trim());
+  if (lore.some((l) => l.toLowerCase() === 'land')) add('Land');
+  if (lore.some((l) => l.toLowerCase() === 'action')) add('Action');
+  return found;
+}
+
+function splitEffectAndQuote(rawEffect: string): {
+  effectText: string;
+  quote?: string;
+  quoteAuthor?: string;
+} {
+  const parts = rawEffect
+    .split(/\s*\/\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  let quote: string | undefined;
+  let quoteAuthor: string | undefined;
+  const effectParts: string[] = [];
+
+  for (const part of parts) {
+    const cleaned = part.replace(/^\*+|\*+$/g, '').trim();
+    const qm = cleaned.match(/^"([^"]+)"\s*(?:-\s*(.+))?$/);
+    if (qm) {
+      quote = qm[1].trim();
+      if (qm[2]) quoteAuthor = qm[2].replace(/\*+$/g, '').trim();
+    } else {
+      effectParts.push(part.replace(/\*/g, '').replace(/__/g, '').trim());
+    }
+  }
+  return { effectText: effectParts.join(' '), quote, quoteAuthor };
+}
+
+export interface SheetSyncResult {
+  cards: CardDefinition[];
+  totalParsed: number;
+  addedIds: string[];
+  updatedIds: string[];
+}
+
+/**
+ * Fetches Jonah's live "Card list RD" Google Sheet CSV, parses Spirits/Magic/Traps/Lands,
+ * preserves local curated artwork and hidden tokens, and returns the merged official card list.
+ */
+export async function syncCardsFromGoogleSheet(): Promise<SheetSyncResult> {
+  const res = await fetch(OFFICIAL_SHEET_CSV_URL, {
+    headers: { 'User-Agent': 'RitualDuelSync/1.0' },
+  });
+  if (!res.ok) {
+    throw new Error(`Google Sheet fetch failed (${res.status}).`);
+  }
+  const csvText = await res.text();
+  const rows = parseCsv(csvText);
+
+  const headerIdx = rows.findIndex((r) =>
+    r.some((cell) => cell.trim().toLowerCase() === 'name') &&
+    r.some((cell) => cell.trim().toLowerCase() === 'effect')
+  );
+  if (headerIdx < 0) {
+    throw new Error('Could not find header row ("name" & "effect") in Card list RD.');
+  }
+
+  const headers = rows[headerIdx].map((h) => h.trim().toLowerCase());
+  const col = (row: string[], key: string): string => {
+    const idx = headers.indexOf(key);
+    return idx >= 0 ? (row[idx] ?? '').trim() : '';
+  };
+
+  const builtinById = new Map(BUILTIN_CARDS.map((c) => [c.id, c]));
+  const parsedMap = new Map<string, CardDefinition>();
+  const addedIds: string[] = [];
+  const updatedIds: string[] = [];
+
+  let currentSection: 'spirit' | 'magic' | 'trap' = 'spirit';
+
+  for (let i = headerIdx + 1; i < rows.length; i++) {
+    const row = rows[i];
+    const nameRaw = col(row, 'name');
+    if (!nameRaw) continue;
+
+    const lowerName = nameRaw.toLowerCase();
+    // Skip section divider rows while tracking card type section
+    if (lowerName === 'traps' || lowerName === 'trap cards') {
+      currentSection = 'trap';
+      continue;
+    }
+    if (lowerName === 'magic' || lowerName === 'magic cards' || lowerName === 'lands') {
+      currentSection = 'magic';
+      continue;
+    }
+    if (lowerName === 'spirits' || lowerName === 'name') {
+      currentSection = 'spirit';
+      continue;
+    }
+
+    const rawEffect = col(row, 'effect');
+    const rawLevel = col(row, 'level');
+    if (!rawEffect && !rawLevel) continue;
+
+    // Preserve Explosive Letter rename
+    const id =
+      slugify(nameRaw) === 'pipe-bomb' || slugify(nameRaw) === 'explosive-letter'
+        ? 'explosive-letter'
+        : slugify(nameRaw);
+    const displayName = id === 'explosive-letter' ? 'Explosive Letter' : nameRaw;
+    const existing = builtinById.get(id);
+
+    const { effectText, quote, quoteAuthor } = splitEffectAndQuote(rawEffect);
+    const lore = col(row, 'family')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const rawAtk = col(row, 'attack');
+    const rawFort = col(row, 'fortitude');
+    const atkNum = Number(rawAtk);
+    const fortNum = Number(rawFort);
+    const isTrapRow =
+      currentSection === 'trap' ||
+      existing?.type === 'trap' ||
+      lore.some((l) => l.toLowerCase() === 'trap') ||
+      /\btrap\b/i.test(col(row, 'card_background'));
+    const isSpiritRow = !isTrapRow && rawAtk !== '' && Number.isFinite(atkNum);
+    const type: 'spirit' | 'magic' | 'trap' = isTrapRow ? 'trap' : isSpiritRow ? 'spirit' : 'magic';
+
+    const element: Element = type === 'trap' ? 'none' : parseElement(col(row, 'element'));
+    const level = id === 'explosive-letter' ? 3 : parseLevel(rawLevel);
+    const keywords = detectKeywords(rawEffect, lore);
+
+    const candidate: CardDefinition = {
+      id,
+      name: displayName,
+      type,
+      level,
+      element,
+      ...(type === 'spirit'
+        ? {
+            attack: Math.max(0, Math.round(atkNum)),
+            fortitude: Number.isFinite(fortNum) && rawFort !== '' ? Math.max(0, Math.round(fortNum)) : 1,
+          }
+        : {}),
+      keywords,
+      effectText: effectText || existing?.effectText || '',
+      ...(quote ? { quote } : existing?.quote ? { quote: existing.quote } : {}),
+      ...(quoteAuthor ? { quoteAuthor } : existing?.quoteAuthor ? { quoteAuthor: existing.quoteAuthor } : {}),
+      lore: lore.length > 0 ? lore : existing?.lore ?? [],
+      // Always preserve curated local artwork if present
+      ...(existing?.art ? { art: existing.art } : {}),
+    };
+
+    const validated = CardDefinitionSchema.safeParse(candidate);
+    if (!validated.success) continue;
+
+    parsedMap.set(id, validated.data);
+    if (!existing) {
+      addedIds.push(id);
+    } else if (
+      existing.effectText !== validated.data.effectText ||
+      existing.attack !== validated.data.attack ||
+      existing.fortitude !== validated.data.fortitude ||
+      existing.level !== validated.data.level ||
+      existing.element !== validated.data.element
+    ) {
+      updatedIds.push(id);
+    }
+  }
+
+  // Merge: keep all existing builtin cards (preserving hidden tokens & cards not on Sheet1),
+  // overlaying any updated cards from the sheet and appending any brand-new cards!
+  const merged: CardDefinition[] = BUILTIN_CARDS.map((b) => {
+    if (b.hidden) return b;
+    return parsedMap.get(b.id) ?? b;
+  });
+  for (const [id, card] of parsedMap.entries()) {
+    if (!builtinById.has(id)) {
+      merged.push(card);
+    }
+  }
+
+  return {
+    cards: merged,
+    totalParsed: parsedMap.size,
+    addedIds,
+    updatedIds,
+  };
+}
