@@ -47,6 +47,23 @@ export type NetMessage =
       targetSeatId: PlayerId;
     }
   | {
+      type: 'TOGGLE_CPU_SEAT';
+      seatId: PlayerId;
+    }
+  | {
+      type: 'SET_CPU_DIFFICULTY';
+      difficulty: 'casual' | 'tactical';
+    }
+  | {
+      type: 'UPDATE_DECK';
+      playerName: string;
+      deckCards: Record<string, number>;
+      customCards?: CardDefinition[];
+    }
+  | {
+      type: 'START_MATCH';
+    }
+  | {
       type: 'STATE_SYNC';
       seatId: PlayerId;
       view: PlayerViewState;
@@ -101,12 +118,14 @@ export function roomCodeToPeerId(roomCode: string): string {
 }
 
 export function buildInviteUrl(roomCode: string): string {
-  const base = `${window.location.origin}${window.location.pathname}`;
+  const loc = (globalThis as { location?: { origin: string; pathname: string } }).location;
+  const base = loc ? `${loc.origin}${loc.pathname}` : '';
   return `${base}#join=${encodeURIComponent(roomCode.trim().toUpperCase())}`;
 }
 
 export function parseJoinCodeFromHash(): string | null {
-  const hash = window.location.hash;
+  const loc = (globalThis as { location?: { hash: string } }).location;
+  const hash = loc?.hash ?? '';
   const match = hash.match(/join=([A-Za-z0-9-]+)/i);
   return match ? decodeURIComponent(match[1]).toUpperCase() : null;
 }

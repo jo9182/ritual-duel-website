@@ -9,6 +9,7 @@ export const OnlineLobby: React.FC = () => {
   const {
     mode,
     onlineFormat,
+    onlineBackend,
     lobbySeats,
     localViewerId,
     roomCode,
@@ -148,7 +149,13 @@ export const OnlineLobby: React.FC = () => {
             <ArrowLeft size={16} /> Back to Satchel
           </button>
           <span className="marginalia">
-            {is2v2 ? '⬡ 2v2 Shared Hexagram · WebRTC P2P' : 'WebRTC Peer-to-Peer Circle'}
+            {onlineBackend === 'cloudflare'
+              ? is2v2
+                ? '⚡ Cloudflare Edge · ⬡ 2v2 Shared Hexagram'
+                : '⚡ Cloudflare Edge · Authoritative Server'
+              : is2v2
+                ? '⬡ 2v2 Shared Hexagram · WebRTC P2P'
+                : 'WebRTC Peer-to-Peer Circle'}
           </span>
         </div>
 

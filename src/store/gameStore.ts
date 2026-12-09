@@ -13,6 +13,7 @@ import { sanitizeStateForPlayer } from '../engine/sanitize';
 import { GameAction, GameFormat, GameState, PlayerId, PlayerViewState, TeamId } from '../engine/state';
 import { ConnectionStatus, RitualPeerTransport } from '../net/peerTransport';
 import { ChatEntry, generateRoomCode, LobbySeatInfo, NetMessage } from '../net/protocol';
+import { getConfiguredWorkerUrl, RitualWsTransport } from '../net/wsTransport';
 import { CardDefinition, DeckList } from '../types/card';
 
 export type AppRoute = 'home' | 'lobby' | 'duel' | 'decks' | 'rulebook' | 'forge';
@@ -90,8 +91,20 @@ function loadPlayerName(): string {
 }
 
 let activeTransport: RitualPeerTransport | null = null;
+let activeWsTransport: RitualWsTransport | null = null;
 let hostCanonicalState: GameState | null = null;
-let guestReconnectToken = `tok-${Math.random().toString(36).slice(2, 10)}`;
+const STORAGE_RECONNECT_KEY = 'ritual-duel-reconnect-token-v1';
+const guestReconnectToken = (() => {
+  try {
+    const existing = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(STORAGE_RECONNECT_KEY) : null;
+    if (existing) return existing;
+    const fresh = `tok-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(STORAGE_RECONNECT_KEY, fresh);
+    return fresh;
+  } catch {
+    return `tok-${Math.random().toString(36).slice(2, 10)}`;
+  }
+})();
 let cpuTimerId: ReturnType<typeof setTimeout> | null = null;
 const remotePeerDecks = new Map<
   string,
@@ -157,6 +170,7 @@ interface GameStoreState {
   setCpuDifficulty: (d: CpuDifficulty) => void;
   roomCode: string;
   onlineFormat: GameFormat;
+  onlineBackend: 'cloudflare' | 'peerjs';
   lobbySeats: LobbySeatInfo[];
   chatMessages: ChatEntry[];
   connectionStatus: ConnectionStatus;
@@ -374,6 +388,61 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     }
   };
 
+  const handleCloudflareMessage = (msg: NetMessage) => {
+    const state = get();
+    if (msg.type === 'LOBBY_STATE') {
+      const guestSeat =
+        msg.format === '1v1' ? msg.seats.find((st) => st.seatId === 'guest' && st.kind === 'guest') : null;
+      set({
+        onlineFormat: msg.format,
+        lobbySeats: msg.seats,
+        localViewerId: msg.assignedSeatId,
+        remoteGuestInfo: guestSeat
+          ? { name: guestSeat.name, deckCards: { _count: guestSeat.deckCount ?? 40 } }
+          : null,
+        connectionDetail:
+          msg.format === '2v2'
+            ? `Cloudflare Edge room ${msg.roomCode} · Seated as ${msg.assignedSeatId.toUpperCase()}.`
+            : guestSeat
+              ? `${guestSeat.name} joined the Cloudflare room!`
+              : `Cloudflare Edge room ${msg.roomCode} open — awaiting challenger.`,
+      });
+      return;
+    }
+
+    if (msg.type === 'STATE_SYNC') {
+      if (msg.customCards && msg.customCards.length > 0) {
+        registerRemotePeerCards(msg.customCards);
+      }
+      set({
+        viewState: msg.view,
+        localViewerId: msg.seatId,
+        route: 'duel',
+      });
+      return;
+    }
+
+    if (msg.type === 'ACTION_ERROR') {
+      pushToast(msg.message, 'error');
+      return;
+    }
+
+    if (msg.type === 'CHAT_MESSAGE') {
+      appendChatLocal(msg.entry);
+      return;
+    }
+
+    if (msg.type === 'MARGINALIA_PING') {
+      pushToast(`${msg.senderName} scribbled: ${msg.doodle}`, 'doodle');
+      return;
+    }
+
+    if (msg.type === 'REMATCH_REQUEST') {
+      set({ rematchRequestedBy: msg.senderName });
+      pushToast(`${msg.senderName} requested a Rematch!`);
+    }
+  };
+
   const handleNetMessage = (msg: NetMessage, fromPeerId: string) => {
     const state = get();
     if (msg.type === 'HELLO' && state.mode === 'online-host') {
@@ -578,7 +647,19 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     decks: initialDecks,
     selectedDeckId: initialDecks[0]?.id ?? PRESET_DECKS[0].id,
-    setSelectedDeckId: (id) => set({ selectedDeckId: id }),
+    setSelectedDeckId: (id) => {
+      set({ selectedDeckId: id });
+      const s = get();
+      if (activeWsTransport && (s.mode === 'online-host' || s.mode === 'online-guest') && s.route === 'lobby') {
+        const deck = s.decks.find((d) => d.id === id) ?? s.decks[0];
+        activeWsTransport.send({
+          type: 'UPDATE_DECK',
+          playerName: s.playerName || 'Wandering Hermit',
+          deckCards: deck.cards,
+          customCards: getCustomCardsUsedInDeck(deck.cards),
+        });
+      }
+    },
 
     saveDeck: (deck) => {
       set((s) => {
@@ -666,9 +747,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     cpuDifficulty: 'tactical',
     cpuThinking: false,
     cpuPlayerIds: [],
-    setCpuDifficulty: (cpuDifficulty) => set({ cpuDifficulty }),
+    setCpuDifficulty: (cpuDifficulty) => {
+      set({ cpuDifficulty });
+      if (activeWsTransport && get().mode === 'online-host') {
+        activeWsTransport.send({ type: 'SET_CPU_DIFFICULTY', difficulty: cpuDifficulty });
+      }
+    },
     roomCode: '',
     onlineFormat: '1v1',
+    onlineBackend: getConfiguredWorkerUrl() ? 'cloudflare' : 'peerjs',
     lobbySeats: [],
     chatMessages: [],
     connectionStatus: 'idle',
@@ -857,6 +944,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     hostOnlineRoom: (format: GameFormat = '1v1') => {
       clearCpuTimer();
       activeTransport?.dispose();
+      activeTransport = null;
+      activeWsTransport?.dispose();
+      activeWsTransport = null;
       hostCanonicalState = null;
       remotePeerDecks.clear();
       const roomCode = generateRoomCode();
@@ -866,6 +956,37 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         format === '2v2'
           ? makeInitial2v2Seats(get().playerName || 'Host Wizard', hostDeckCount)
           : [];
+      const workerUrl = getConfiguredWorkerUrl();
+
+      if (workerUrl) {
+        const ws = new RitualWsTransport({
+          onStatusChange: (status, detail) =>
+            set({ connectionStatus: status, connectionDetail: detail ?? '' }),
+          onMessage: handleCloudflareMessage,
+        });
+        activeWsTransport = ws;
+        set({
+          mode: 'online-host',
+          onlineBackend: 'cloudflare',
+          onlineFormat: format,
+          lobbySeats: initialSeats,
+          chatMessages: [],
+          cpuPlayerIds: [],
+          roomCode,
+          remoteGuestInfo: null,
+          viewState: null,
+          localViewerId: format === '2v2' ? 'a1' : 'host',
+          route: 'lobby',
+        });
+        ws.connect(workerUrl, roomCode, 'host', format, {
+          type: 'HELLO',
+          playerName: get().playerName || 'Host Wizard',
+          deckCards: hostDeck.cards,
+          customCards: getCustomCardsUsedInDeck(hostDeck.cards),
+          reconnectToken: guestReconnectToken,
+        });
+        return;
+      }
 
       const transport = new RitualPeerTransport({
         onStatusChange: (status, detail) =>
@@ -891,6 +1012,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       activeTransport = transport;
       set({
         mode: 'online-host',
+        onlineBackend: 'peerjs',
         onlineFormat: format,
         lobbySeats: initialSeats,
         chatMessages: [],
@@ -912,8 +1034,41 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
       clearCpuTimer();
       activeTransport?.dispose();
+      activeTransport = null;
+      activeWsTransport?.dispose();
+      activeWsTransport = null;
       hostCanonicalState = null;
       const deck = get().decks.find((d) => d.id === get().selectedDeckId) ?? get().decks[0];
+      const workerUrl = getConfiguredWorkerUrl();
+
+      if (workerUrl) {
+        const ws = new RitualWsTransport({
+          onStatusChange: (status, detail) =>
+            set({ connectionStatus: status, connectionDetail: detail ?? '' }),
+          onMessage: handleCloudflareMessage,
+        });
+        activeWsTransport = ws;
+        set({
+          mode: 'online-guest',
+          onlineBackend: 'cloudflare',
+          onlineFormat: '1v1',
+          lobbySeats: [],
+          chatMessages: [],
+          roomCode: code,
+          remoteGuestInfo: null,
+          viewState: null,
+          localViewerId: 'guest',
+          route: 'lobby',
+        });
+        ws.connect(workerUrl, code, 'guest', '1v1', {
+          type: 'HELLO',
+          playerName: get().playerName || 'Wandering Hermit',
+          deckCards: deck.cards,
+          customCards: getCustomCardsUsedInDeck(deck.cards),
+          reconnectToken: guestReconnectToken,
+        });
+        return;
+      }
 
       const transport = new RitualPeerTransport({
         onStatusChange: (status, detail) =>
@@ -923,6 +1078,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       activeTransport = transport;
       set({
         mode: 'online-guest',
+        onlineBackend: 'peerjs',
         onlineFormat: '1v1',
         lobbySeats: [],
         chatMessages: [],
@@ -944,6 +1100,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     toggleLobbySeatCpu: (seatId) => {
       const s = get();
       if (s.mode !== 'online-host' || s.onlineFormat !== '2v2') return;
+      if (activeWsTransport) {
+        activeWsTransport.send({ type: 'TOGGLE_CPU_SEAT', seatId });
+        return;
+      }
       const tag = s.cpuDifficulty === 'casual' ? 'Hermit' : 'Archmage';
       const defaultCpuDeck = s.decks[1] ?? s.decks[0];
       const deckCount = Object.values(defaultCpuDeck.cards).reduce((a, b) => a + b, 0);
@@ -971,13 +1131,21 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     requestLobbySeatSwap: (targetSeatId) => {
       const s = get();
       if (s.mode === 'online-guest' && s.onlineFormat === '2v2') {
-        activeTransport?.send({ type: 'REQUEST_SEAT_SWAP', targetSeatId });
+        if (activeWsTransport) {
+          activeWsTransport.send({ type: 'REQUEST_SEAT_SWAP', targetSeatId });
+        } else {
+          activeTransport?.send({ type: 'REQUEST_SEAT_SWAP', targetSeatId });
+        }
       }
     },
 
     startHostedMatch: () => {
       const s = get();
       if (s.mode !== 'online-host') return;
+      if (activeWsTransport) {
+        activeWsTransport.send({ type: 'START_MATCH' });
+        return;
+      }
       const hostDeck = s.decks.find((d) => d.id === s.selectedDeckId) ?? s.decks[0];
 
       if (s.onlineFormat === '2v2') {
@@ -1047,6 +1215,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     dispatchGameAction: (action, actorOverride) => {
       const s = get();
+      if (activeWsTransport && (s.mode === 'online-host' || s.mode === 'online-guest')) {
+        const sent = activeWsTransport.send({ type: 'GAME_INTENT', action });
+        if (!sent) pushToast('Reconnecting to Cloudflare room...', 'error');
+        return;
+      }
       if (s.mode === 'online-guest') {
         const sent = activeTransport?.send({ type: 'GAME_INTENT', action });
         if (!sent) pushToast('Not connected to host right now.', 'error');
@@ -1065,11 +1238,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     sendMarginaliaPing: (doodle) => {
       const s = get();
       pushToast(`You scribbled: ${doodle}`, 'doodle');
-      activeTransport?.send({
+      const msg: NetMessage = {
         type: 'MARGINALIA_PING',
         senderName: s.playerName,
         doodle,
-      });
+      };
+      if (activeWsTransport) activeWsTransport.send(msg);
+      else activeTransport?.send(msg);
     },
 
     sendChatMessage: (rawText, channel = 'all') => {
@@ -1090,7 +1265,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         timestamp: Date.now(),
       };
 
-      if (s.mode === 'online-host') {
+      if (activeWsTransport && (s.mode === 'online-host' || s.mode === 'online-guest')) {
+        activeWsTransport.send({ type: 'CHAT_MESSAGE', entry });
+      } else if (s.mode === 'online-host') {
         routeHostChat(entry);
       } else if (s.mode === 'online-guest') {
         activeTransport?.send({ type: 'CHAT_MESSAGE', entry });
@@ -1133,7 +1310,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         return;
       }
       if (s.mode === 'online-guest') {
-        activeTransport?.send({ type: 'REMATCH_REQUEST', senderName: s.playerName || 'Guest' });
+        const msg: NetMessage = { type: 'REMATCH_REQUEST', senderName: s.playerName || 'Guest' };
+        if (activeWsTransport) activeWsTransport.send(msg);
+        else activeTransport?.send(msg);
         pushToast('Rematch request sent to host!');
       }
     },
@@ -1142,6 +1321,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       clearCpuTimer();
       activeTransport?.dispose();
       activeTransport = null;
+      activeWsTransport?.dispose();
+      activeWsTransport = null;
       hostCanonicalState = null;
       remotePeerDecks.clear();
       clearRemotePeerCards();
