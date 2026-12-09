@@ -210,11 +210,13 @@ export async function syncCardsFromGoogleSheet(): Promise<SheetSyncResult> {
     const rawLevel = col(row, 'level');
     if (!rawEffect && !rawLevel) continue;
 
-    // Preserve Explosive Letter rename
-    const id =
-      slugify(nameRaw) === 'pipe-bomb' || slugify(nameRaw) === 'explosive-letter'
-        ? 'explosive-letter'
-        : slugify(nameRaw);
+    // Preserve curated ID aliases (e.g. Explosive Letter rename & minor sheet typos)
+    const ID_ALIASES: Record<string, string> = {
+      'pipe-bomb': 'explosive-letter',
+      'deep-one-harbenger': 'deep-one-harbinger',
+    };
+    const rawSlug = slugify(nameRaw);
+    const id = ID_ALIASES[rawSlug] ?? rawSlug;
     const displayName = id === 'explosive-letter' ? 'Explosive Letter' : nameRaw;
     const existing = builtinById.get(id);
 
