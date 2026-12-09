@@ -19,17 +19,17 @@
   --herb-green: #2c5b37;
   --ochre-gold: #a07124;
 
-  /* Five Elements Woodblock Inks */
-  --el-wood: #235834;
-  --el-wood-soft: #e3ede3;
-  --el-fire: #a6281c;
-  --el-fire-soft: #f6e4de;
-  --el-earth: #96661d;
-  --el-earth-soft: #f4ebd8;
-  --el-metal: #3e4d59;
-  --el-metal-soft: #e6eaed;
-  --el-water: #1c476e;
-  --el-water-soft: #e0eaf3;
+  /* Five Elements Traditional Wu Xing Palette */
+  --el-wood: #008a3c;
+  --el-wood-soft: #e0f2e7;
+  --el-fire: #dc2626;
+  --el-fire-soft: #fae4e4;
+  --el-earth: #e5c912;
+  --el-earth-soft: #fbf5d1;
+  --el-metal: #ffffff;
+  --el-metal-soft: #f3f3f1;
+  --el-water: #1a1a1a;
+  --el-water-soft: #e4e4e2;
   --el-none: #4d3d2c;
   --el-none-soft: #eee6d6;
 

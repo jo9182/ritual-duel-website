@@ -85,7 +85,7 @@
   --card-tint: var(--el-earth-soft);
 }
 .rcard[data-element='metal'] {
-  --card-accent: var(--el-metal);
+  --card-accent: #4a4a4a;
   --card-tint: var(--el-metal-soft);
 }
 .rcard[data-element='water'] {

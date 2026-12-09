@@ -204,7 +204,7 @@ export const RitualCard: React.FC<RitualCardProps> = ({
               <svg className="rc-triangle-svg" viewBox="0 0 64 44" preserveAspectRatio="none" aria-hidden="true">
                 <polygon
                   points="32,2 62,43 2,43"
-                  fill={elColor}
+                  fill={ELEMENT_META[displayElement].fillColor}
                   stroke="#191511"
                   strokeWidth="2.4"
                   strokeLinejoin="miter"
@@ -212,11 +212,11 @@ export const RitualCard: React.FC<RitualCardProps> = ({
                 <polygon
                   points="32,7 56,40 8,40"
                   fill="none"
-                  stroke="rgba(251, 246, 234, 0.42)"
+                  stroke={displayElement === 'metal' || displayElement === 'earth' ? 'rgba(25, 21, 17, 0.25)' : 'rgba(251, 246, 234, 0.42)'}
                   strokeWidth="1"
                 />
               </svg>
-              <div className="rc-triangle-sigil">
+              <div className="rc-triangle-sigil" style={{ color: ELEMENT_META[displayElement].textColor }}>
                 <ElementSigil
                   element={displayElement}
                   size={scale === 'board' ? 11 : scale === 'inspect' ? 22 : scale === 'hand' ? 13 : 16}

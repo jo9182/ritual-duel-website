@@ -19,11 +19,11 @@ export const WuXingWheel: React.FC<{
   const [selected, setSelected] = useState<CoreElement>(initialElement);
 
   const nodes: { el: CoreElement; x: number; y: number }[] = [
-    { el: 'fire', x: 150, y: 34 },
-    { el: 'earth', x: 258, y: 112 },
-    { el: 'metal', x: 217, y: 238 },
-    { el: 'water', x: 83, y: 238 },
-    { el: 'wood', x: 42, y: 112 },
+    { el: 'wood', x: 150, y: 34 },
+    { el: 'fire', x: 258, y: 112 },
+    { el: 'earth', x: 217, y: 238 },
+    { el: 'metal', x: 83, y: 238 },
+    { el: 'water', x: 42, y: 112 },
   ];
 
   const pos = Object.fromEntries(nodes.map((n) => [n.el, { x: n.x, y: n.y }])) as Record<
@@ -113,14 +113,14 @@ export const WuXingWheel: React.FC<{
             >
               <circle
                 r={isSel ? 26 : 22}
-                fill={isSel ? meta.color : '#fbf6ea'}
-                stroke={meta.color}
-                strokeWidth={isSel ? 3 : isRegenSrc || isDegenSrc ? 2.5 : 1.7}
+                fill={meta.fillColor}
+                stroke={isSel ? '#191511' : isRegenSrc ? '#007a35' : isDegenSrc ? '#c81e1e' : '#191511'}
+                strokeWidth={isSel ? 3.5 : isRegenSrc || isDegenSrc ? 2.5 : 1.5}
               />
               <text
                 y="4"
                 textAnchor="middle"
-                fill={isSel ? '#fbf6ea' : meta.color}
+                fill={meta.textColor}
                 style={{
                   fontFamily: 'var(--font-display)',
                   fontSize: isSel ? 12 : 10.5,

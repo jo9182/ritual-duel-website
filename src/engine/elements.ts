@@ -28,46 +28,69 @@ export const DEGEN_NEXT: Record<CoreElement, CoreElement> = {
 
 export const ELEMENT_META: Record<
   Element,
-  { label: string; color: string; bgTint: string; verbRegen: string; verbDegen: string }
+  {
+    label: string;
+    /** Readable ink color for text on parchment */
+    color: string;
+    /** Exact traditional Wu Xing fill color for triangles, medallions, and badges */
+    fillColor: string;
+    /** Contrasting foreground color for symbols/text placed inside fillColor */
+    textColor: string;
+    bgTint: string;
+    verbRegen: string;
+    verbDegen: string;
+  }
 > = {
   wood: {
     label: 'Wood',
-    color: '#245934',
-    bgTint: 'rgba(36, 89, 52, 0.12)',
+    color: '#007a35',
+    fillColor: '#008a3c',
+    textColor: '#ffffff',
+    bgTint: 'rgba(0, 138, 60, 0.12)',
     verbRegen: 'feeds Fire',
     verbDegen: 'breaks Earth',
   },
   fire: {
     label: 'Fire',
-    color: '#a8281c',
-    bgTint: 'rgba(168, 40, 28, 0.12)',
+    color: '#c81e1e',
+    fillColor: '#dc2626',
+    textColor: '#ffffff',
+    bgTint: 'rgba(220, 38, 38, 0.12)',
     verbRegen: 'builds Earth',
     verbDegen: 'melts Metal',
   },
   earth: {
     label: 'Earth',
-    color: '#9a6b21',
-    bgTint: 'rgba(154, 107, 33, 0.13)',
+    color: '#9a7b00',
+    fillColor: '#f2dc1d',
+    textColor: '#191511',
+    bgTint: 'rgba(242, 220, 29, 0.2)',
     verbRegen: 'forges Metal',
     verbDegen: 'dams Water',
   },
   metal: {
     label: 'Metal',
-    color: '#46535e',
-    bgTint: 'rgba(70, 83, 94, 0.14)',
+    color: '#4a4a4a',
+    fillColor: '#ffffff',
+    textColor: '#191511',
+    bgTint: 'rgba(255, 255, 255, 0.55)',
     verbRegen: 'condenses Water',
     verbDegen: 'cuts Wood',
   },
   water: {
     label: 'Water',
-    color: '#1d466b',
-    bgTint: 'rgba(29, 70, 107, 0.13)',
+    color: '#1a1a1a',
+    fillColor: '#1a1a1a',
+    textColor: '#ffffff',
+    bgTint: 'rgba(26, 26, 26, 0.12)',
     verbRegen: 'nourishes Wood',
     verbDegen: 'extinguishes Fire',
   },
   none: {
     label: 'Unaligned',
     color: '#4a3a28',
+    fillColor: '#7c6951',
+    textColor: '#fbf6ea',
     bgTint: 'rgba(74, 58, 40, 0.08)',
     verbRegen: '-',
     verbDegen: '-',
