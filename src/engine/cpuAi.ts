@@ -1,14 +1,19 @@
 import { CARD_BY_ID } from '../data/cardLoader';
-import { cardHasKeyword, cardHasLore, elementalModifierValue, getKeywordValue } from './elements';
+import { cardHasKeyword, cardHasLore, elementalModifierValue } from './elements';
 import {
+  areAllies,
   canActivateActionElement,
   computeSpiritAttackBreakdown,
   getActivePlayerId,
   getAvailableBlockers,
   getEffectiveCardLevel,
+  getEffectiveDissipation,
   getEffectiveElement,
   getLegalAttackTargets,
+  getOpponentIds,
   getRitualLevel,
+  getTeamMemberIds,
+  getTeamRitualSlots,
   hasSwiftstrikeNow,
 } from './queries';
 import {
@@ -40,7 +45,7 @@ export function chooseNextCpuAction(
   // 1. Setup: Cut Opponent Deck
   if (view.phase === 'SETUP_CUT') {
     if (cpu.hasCutOpponentDeck) return null;
-    const oppId = view.turnOrder.find((id) => id !== cpuId);
+    const oppId = getOpponentIds(view, cpuId)[0];
     const oppDeckCount = oppId ? view.players[oppId].deckCount : 20;
     const cutIndex = Math.max(1, Math.min(oppDeckCount - 1, Math.floor(oppDeckCount * 0.45) + (view.seq % 5)));
     return { type: 'CUT_DECK', cutIndex };
@@ -55,7 +60,7 @@ export function chooseNextCpuAction(
   // 3. Simultaneous 0-Fortitude Unanimous Pact Vote
   if (view.phase === 'PACT_VOTE') {
     if (cpu.pactVote !== null) return null;
-    const oppId = view.turnOrder.find((id) => id !== cpuId) ?? cpuId;
+    const oppId = getOpponentIds(view, cpuId)[0] ?? cpuId;
     // Tipsy Hermit graciously yields; Forest Archmage stubbornly votes for himself!
     return {
       type: 'CAST_PACT_VOTE',
@@ -132,17 +137,20 @@ function choosePendingEffectOption(view: PlayerViewState, cpuId: PlayerId): Game
     const scoreOpt = (opt: typeof a, d: typeof da) => {
       if (!d) return 0;
       if (prompt.kind === 'PLACE_COUNTERS' || prompt.kind === 'DEAL_DAMAGE_TARGET') {
-        // Never waste damage clearing a False Gift that is debuffing the opponent!
-        if (prompt.kind === 'DEAL_DAMAGE_TARGET' && d.id === 'false-gift' && opt.ownerId !== cpuId) {
+        const targetIsAlly = areAllies(view, cpuId, opt.ownerId);
+        // Never waste damage clearing a False Gift that is debuffing an opponent!
+        if (prompt.kind === 'DEAL_DAMAGE_TARGET' && d.id === 'false-gift' && !targetIsAlly) {
           return -50;
         }
-        // Target opponent's strongest/highest-ATK Spirit (Summon Zone preferred), avoid hitting own cards
-        const isEnemy = opt.ownerId !== cpuId ? 25 : -25;
+        // Target opposing team's strongest Spirit (never friendly-fire our own teammate in 2v2!)
+        const isEnemy = !targetIsAlly ? 25 : -40;
         const isSummon = opt.sublabel?.includes('Summon') ? 10 : 0;
-        return isEnemy + isSummon + (d.attack ?? 0) * 1.5 + d.level * 2;
+        const oppFort = view.players[opt.ownerId]?.fortitude ?? 20;
+        const lowFortBonus = !targetIsAlly && view.format === '2v2' ? Math.max(0, 12 - oppFort) * 0.6 : 0;
+        return isEnemy + isSummon + lowFortBonus + (d.attack ?? 0) * 1.5 + d.level * 2;
       }
       if (prompt.kind === 'CURSE_ITEM_TARGET') {
-        return opt.ownerId !== cpuId ? 20 + d.level : -10;
+        return !areAllies(view, cpuId, opt.ownerId) ? 20 + d.level : -30;
       }
       if (prompt.kind === 'DISCARD_THEN_DREDGE' || prompt.kind === 'DISCARD_FOR_ELEMENT' || prompt.kind === 'TRIBUTE_HEAL_SUMMON') {
         // Prefer discarding/tributing lowest-level card
@@ -192,21 +200,39 @@ function chooseBlockDecision(
     ? computeSpiritAttackBreakdown(view, pending.attackerPlayerId, attacker, 'summon').finalAttack
     : 4;
 
+  // Check if the incoming unblocked attack would be lethal to the targeted teammate (in 2v2, either ally dying loses!)
+  const unblockedIsLethalToTeam = pending.targets.some((t) => {
+    const tp = view.players[t.playerId];
+    if (!tp) return false;
+    const tc =
+      t.zone === 'summon'
+        ? tp.summonZone
+        : t.zone === 'ritual' && t.slotIndex !== undefined
+          ? tp.ritualZones[t.slotIndex]
+          : null;
+    if (!tc || isHiddenCard(tc) || !tc.faceUp) return false;
+    const tDef = CARD_BY_ID[tc.cardId];
+    if (!tDef || tDef.type !== 'spirit') return false;
+    return Math.max(0, attackerAtk - tc.currentFortitude) >= tp.fortitude;
+  });
+
   let bestBlocker: CardInstance | null = null;
   let bestScore = difficulty === 'casual' ? -1 : 1;
 
   for (const b of blockers) {
     const def = CARD_BY_ID[b.cardId];
     if (!def) continue;
-    const bZone = cpu.summonZone?.instanceId === b.instanceId ? 'summon' : 'ritual';
-    const bAtk = computeSpiritAttackBreakdown(view, cpuId, b, bZone).finalAttack;
+    const bOwner = view.players[b.ownerId] ?? cpu;
+    const bZone = bOwner.summonZone?.instanceId === b.instanceId ? 'summon' : 'ritual';
+    const bAtk = computeSpiritAttackBreakdown(view, bOwner.id, b, bZone).finalAttack;
     const overflow = Math.max(0, attackerAtk - b.currentFortitude);
-    const isLethal = overflow >= cpu.fortitude;
+    const isLethal = overflow >= bOwner.fortitude;
     const survives = b.currentFortitude > attackerAtk || cardHasKeyword(def, 'Immortal');
     const killsAttacker = attacker ? bAtk >= attacker.currentFortitude : false;
 
     let score = 0;
     if (isLethal) score -= 100;
+    else if (unblockedIsLethalToTeam) score += 85; // Save our teammate (and our team!) from lethal overflow!
     if (killsAttacker) score += 12;
     if (survives) score += 6;
     score -= overflow * 2.5;
@@ -214,7 +240,8 @@ function chooseBlockDecision(
     // Bonus if protecting a face-up Spirit/Gear in Ritual Zone (don't block to protect a Trap!)
     const protectingTrap = pending.targets.every((t) => {
       if (t.zone !== 'ritual' || t.slotIndex === undefined) return false;
-      const s = cpu.ritualZones[t.slotIndex];
+      const tp = view.players[t.playerId];
+      const s = tp?.ritualZones[t.slotIndex];
       return s && !isHiddenCard(s) && CARD_BY_ID[s.cardId]?.type === 'trap';
     });
     if (protectingTrap) score -= 10;
@@ -243,12 +270,13 @@ function scoreSpiritForSummon(
 
   let score = (def.attack ?? 0) * 1.4 + (def.fortitude ?? 0) * 0.9;
 
-  // Estimate Wu Xing synergy with currently face-up ritual cards
-  for (const slot of cpu.ritualZones) {
+  // Estimate Wu Xing synergy across all face-up ritual cards in our Pentagram / shared 2v2 Hexagram
+  for (const { ownerId, card: slot } of getTeamRitualSlots(view, cpu)) {
     if (!slot || isHiddenCard(slot) || !slot.faceUp || slot.instanceId === card.instanceId) continue;
     const sDef = CARD_BY_ID[slot.cardId];
     if (!sDef) continue;
-    const sEl = getEffectiveElement(cpu, slot, 'ritual');
+    const sOwner = view.players[ownerId] ?? cpu;
+    const sEl = getEffectiveElement(sOwner, slot, 'ritual', view);
     score += elementalModifierValue(sEl, sDef.level, def.element) * 1.5;
   }
 
@@ -277,20 +305,38 @@ function chooseLayPhaseAction(
   const hand = cpu.hand.filter((c): c is CardInstance => !isHiddenCard(c));
   const emptyRitualSlot = cpu.ritualZones.findIndex((s) => s === null);
   const summonCard = cpu.summonZone && !isHiddenCard(cpu.summonZone) ? cpu.summonZone : null;
-  const summonEl = summonCard ? getEffectiveElement(cpu, summonCard, 'summon') : 'none';
+  const summonEl = summonCard ? getEffectiveElement(cpu, summonCard, 'summon', view) : 'none';
+  const allyId =
+    view.format === '2v2'
+      ? getTeamMemberIds(view, cpuId).find((id) => id !== cpuId) ?? null
+      : null;
+  const ally = allyId ? view.players[allyId] : null;
+  const allySummon = ally?.summonZone && !isHiddenCard(ally.summonZone) ? ally.summonZone : null;
+  const allySummonEl = ally && allySummon ? getEffectiveElement(ally, allySummon, 'summon', view) : 'none';
+  const teamHasSummon = Boolean(summonCard || allySummon);
 
-  // 1. Land Action (if unused and helpful)
+  const teamWuXingDelta = (el: CardInstance['cardId'] extends string ? typeof summonEl : never, lv: number) => {
+    let delta = 0;
+    if (summonEl !== 'none') delta += elementalModifierValue(el, lv, summonEl);
+    if (allySummonEl !== 'none') delta += elementalModifierValue(el, lv, allySummonEl);
+    return delta;
+  };
+
+  const existingTeamLand =
+    view.format === '2v2' && cpu.teamId ? view.teams?.[cpu.teamId]?.landZone ?? null : cpu.landZone;
+
+  // 1. Land Action (if unused and helpful; in 2v2 don't blindly overwrite our ally's shared Land!)
   if (!cpu.turnBudgets.landUsed) {
     const playableLands = hand.filter((c) => {
       const d = CARD_BY_ID[c.cardId];
       return d && cardHasLore(d, 'Land') && d.level <= ritualLevel;
     });
-    if (playableLands.length > 0 && !cpu.landZone) {
+    if (playableLands.length > 0 && !existingTeamLand) {
       let bestLand = playableLands[0];
       let bestDelta = -99;
       for (const l of playableLands) {
         const d = CARD_BY_ID[l.cardId];
-        const delta = summonEl !== 'none' ? elementalModifierValue(d.element, d.level, summonEl) : 0;
+        const delta = teamWuXingDelta(d.element, d.level);
         if (delta > bestDelta) {
           bestDelta = delta;
           bestLand = l;
@@ -315,11 +361,11 @@ function chooseLayPhaseAction(
 
       let s = 0;
       if (cardHasLore(d, 'Action')) s += 7;
-      if (d.id === 'jinn-adviser' && summonCard) s += 8;
+      if (d.id === 'jinn-adviser' && teamHasSummon) s += 8 + (summonCard && allySummon ? 4 : 0);
       if (d.id === 'suna-the-merchant' || d.id === 'the-phantom-gunman') s += 6;
-      if (cardHasKeyword(d, 'Gear') && summonCard) s += 6;
-      if (summonEl !== 'none') {
-        const elDelta = elementalModifierValue(d.element, d.level, summonEl);
+      if (cardHasKeyword(d, 'Gear') && teamHasSummon) s += 6;
+      if (teamHasSummon) {
+        const elDelta = teamWuXingDelta(d.element, d.level);
         s += elDelta * 2.5;
         if (difficulty === 'tactical' && elDelta < 0) s -= 8;
       }
@@ -376,31 +422,48 @@ function chooseLayPhaseAction(
     }
   }
 
-  // 3. Activate/Flip eligible face-down cards already in the Ritual Zone (unlimited/turn)
-  for (let i = 0; i < cpu.ritualZones.length; i++) {
-    const slot = cpu.ritualZones[i];
-    if (!slot || isHiddenCard(slot) || slot.faceUp) continue;
-    if (slot.setOnTurn === view.turnNumber) continue;
-    const d = CARD_BY_ID[slot.cardId];
-    if (!d || d.type === 'trap') continue;
-    const effLv = getEffectiveCardLevel(view, cpuId, d);
-    if (effLv > ritualLevel) continue;
-    if (!canActivateActionElement(cpu, d)) continue;
+  // 3. Activate/Flip eligible face-down cards in our Ritual Zone (and ally's side of the 2v2 Hexagram!)
+  const ritualOwnersToCheck = allyId ? [cpuId, allyId] : [cpuId];
+  for (const targetOwnerId of ritualOwnersToCheck) {
+    const ownerPlayer = view.players[targetOwnerId];
+    if (!ownerPlayer) continue;
+    for (let i = 0; i < ownerPlayer.ritualZones.length; i++) {
+      const slot = ownerPlayer.ritualZones[i];
+      if (!slot || isHiddenCard(slot) || slot.faceUp) continue;
+      if (slot.setOnTurn === view.turnNumber) continue;
+      const d = CARD_BY_ID[slot.cardId];
+      if (!d || d.type === 'trap') continue;
+      const effLv = getEffectiveCardLevel(view, cpuId, d);
+      if (effLv > ritualLevel) continue;
+      if (!canActivateActionElement(cpu, d, view)) continue;
 
-    if (difficulty === 'tactical' && summonEl !== 'none' && !cardHasLore(d, 'Action') && !cardHasLore(d, 'Land')) {
-      const elDelta = elementalModifierValue(d.element, d.level, summonEl);
-      // Skip flipping if it would hurt our Summoned Spirit unless it's a much stronger spirit we're about to shift in
-      const wouldShiftIn =
-        !cpu.turnBudgets.shiftUsed &&
-        d.type === 'spirit' &&
-        summonCard &&
-        scoreSpiritForSummon(view, cpuId, slot) > scoreSpiritForSummon(view, cpuId, summonCard) + 3;
-      if (elDelta < 0 && !wouldShiftIn && d.id !== 'jinn-adviser' && d.id !== 'blackout') {
-        continue;
+      const elDelta = teamWuXingDelta(d.element, d.level);
+      // For ally's face-down cards, only flip if clearly helpful (Gear, Jinn Adviser, Action, or positive Wu Xing)
+      if (targetOwnerId !== cpuId) {
+        const isHelpfulAllyCard =
+          cardHasLore(d, 'Action') ||
+          d.id === 'jinn-adviser' ||
+          cardHasKeyword(d, 'Gear') ||
+          (teamHasSummon && elDelta > 0);
+        if (!isHelpfulAllyCard || (difficulty === 'tactical' && elDelta < 0 && d.id !== 'jinn-adviser')) {
+          continue;
+        }
+        return { type: 'ACTIVATE_RITUAL_CARD', slotIndex: i, targetOwnerId };
       }
-    }
 
-    return { type: 'ACTIVATE_RITUAL_CARD', slotIndex: i };
+      if (difficulty === 'tactical' && teamHasSummon && !cardHasLore(d, 'Action') && !cardHasLore(d, 'Land')) {
+        const wouldShiftIn =
+          !cpu.turnBudgets.shiftUsed &&
+          d.type === 'spirit' &&
+          summonCard &&
+          scoreSpiritForSummon(view, cpuId, slot) > scoreSpiritForSummon(view, cpuId, summonCard) + 3;
+        if (elDelta < 0 && !wouldShiftIn && d.id !== 'jinn-adviser' && d.id !== 'blackout') {
+          continue;
+        }
+      }
+
+      return { type: 'ACTIVATE_RITUAL_CARD', slotIndex: i };
+    }
   }
 
   // 4. Summon Spirit from Hand into empty Summon Zone (1/turn)
@@ -518,7 +581,9 @@ function chooseLayPhaseAction(
 
     if (id === 'bessel-the-home-defender') {
       const ownSet = cpu.ritualZones.findIndex((s) => s !== null && !s.faceUp);
-      const oppId = view.turnOrder.find((oid) => oid !== cpuId);
+      const oppId = getOpponentIds(view, cpuId).find((oid) =>
+        view.players[oid]?.ritualZones.some((s) => s !== null && !s.faceUp)
+      );
       const oppSet = oppId ? view.players[oppId].ritualZones.findIndex((s) => s !== null && !s.faceUp) : -1;
       if (ownSet >= 0 && oppSet >= 0) {
         return {
@@ -550,21 +615,27 @@ function chooseCombatPhaseAction(
   const attackerDef = CARD_BY_ID[attacker.cardId];
   if (!attackerDef) return { type: 'ADVANCE_PHASE' };
 
+  const oppIds = getOpponentIds(view, cpuId);
+  const lowestOppFort = Math.min(...oppIds.map((id) => view.players[id]?.fortitude ?? 20));
+
   const scoreTarget = (ref: CombatTargetRef): number => {
     const opp = view.players[ref.playerId];
     const targetCard =
       ref.zone === 'summon'
         ? opp.summonZone
         : ref.zone === 'land'
-          ? opp.landZone
+          ? (view.format === '2v2' && opp.teamId ? view.teams?.[opp.teamId]?.landZone ?? opp.landZone : opp.landZone)
           : ref.slotIndex !== undefined
             ? opp.ritualZones[ref.slotIndex]
             : null;
     if (!targetCard) return -999;
 
+    // 2v2 Focus-Fire: dropping EITHER opponent to 0 Fortitude wins immediately!
+    const isWeakestEnemy = view.format === '2v2' && oppIds.length > 1 && opp.fortitude === lowestOppFort;
+
     // Face-down set card -> immediate destruction (drops opponent Ritual Level)
     if (isHiddenCard(targetCard) || !targetCard.faceUp) {
-      return 6;
+      return 6 + (isWeakestEnemy ? 1.5 : 0);
     }
 
     const targetDef = CARD_BY_ID[targetCard.cardId];
@@ -623,6 +694,10 @@ function chooseCombatPhaseAction(
     if (defenderActuallyDies) score += 10 + targetDef.level * 2;
     if (attackerDies) score -= 9 + attackerDef.level * 2;
     score += dealtOverflow * (cardHasKeyword(attackerDef, 'Lifelink') ? 3.2 : 2.2);
+    if (isWeakestEnemy && dealtOverflow > 0) {
+      // Focus-fire bonus: prioritize pushing the lower-Fortitude opponent closer to 0!
+      score += 8 + Math.max(0, 10 - (opp.fortitude - dealtOverflow)) * 0.9;
+    }
     score -= takenOverflow * 2.5;
     if (!killsDefender && !attackerDies && dealtOverflow === 0) {
       // Chipping damage is mildly positive if we survive cleanly and take little damage
@@ -632,8 +707,8 @@ function chooseCombatPhaseAction(
     return score;
   };
 
-  // Dissipation X: check if multi-striking Ritual Zone beats best single target
-  const dissVal = getKeywordValue(attackerDef, 'Dissipation');
+  // Dissipation X: check if multi-striking Ritual Zone beats best single target (includes ally Gear like Uzi!)
+  const dissVal = getEffectiveDissipation(cpu, attackerDef, view);
   const ritualTargets = legalTargets.filter((t) => t.zone === 'ritual');
   if (typeof dissVal === 'number' && dissVal > 1 && ritualTargets.length >= 2) {
     const scoredRitual = ritualTargets

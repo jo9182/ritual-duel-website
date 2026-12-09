@@ -217,4 +217,76 @@ describe('2v2 Shared Hexagram Mode & Sandbox Setup', () => {
     expect(steps).toBeGreaterThan(20);
     expect(state.turnNumber).toBeGreaterThanOrEqual(4);
   });
+
+  it('2v2 CPU never friendly-fires its ally on targeted damage prompts and focus-fires the lower-Fortitude enemy', () => {
+    const state = make2v2State(true);
+    // Unlock combat & set active player to a1 in COMBAT phase
+    for (const pid of state.turnOrder) state.players[pid].hasCompletedFirstDraw = true;
+    state.turnNumber = 5;
+    state.phase = 'COMBAT';
+
+    // Give a1 a strong non-fatigued Spirit (Enraged Jinn: Fire, 10 ATK / 6 FORT)
+    state.players.a1.summonZone = makeCard('a1-att', 'enraged-jinn', 'a1', true, 6);
+    state.players.a1.summonZone.enteredFieldOnTurn = 1;
+
+    // Give b1 (20 Fort) and b2 (6 Fort) identical Raiders (2 ATK / 2 FORT)
+    state.players.b1.fortitude = 20;
+    state.players.b1.summonZone = makeCard('b1-def', 'raider', 'b1', true, 2);
+    state.players.b2.fortitude = 6;
+    state.players.b2.summonZone = makeCard('b2-def', 'raider', 'b2', true, 2);
+
+    const combatView = sanitizeStateForPlayer(state, 'a1');
+    const atkAction = chooseNextCpuAction(combatView, 'tactical');
+    expect(atkAction?.type).toBe('DECLARE_ATTACK');
+    if (atkAction?.type === 'DECLARE_ATTACK') {
+      // Must focus-fire b2 (6 Fortitude) instead of b1 (20 Fortitude)!
+      expect(atkAction.targets[0].playerId).toBe('b2');
+    }
+
+    // Now test pending DEAL_DAMAGE_TARGET prompt containing both ally a2's Enraged Jinn and enemy b1's Raider
+    state.pendingEffects.push({
+      id: 'dmg-prompt-1',
+      kind: 'DEAL_DAMAGE_TARGET',
+      playerId: 'a1',
+      sourceCardId: 'dyzamite',
+      sourceCardName: 'Dyzamite',
+      title: 'Deal 3 damage',
+      description: 'Pick a target',
+      damageAmount: 3,
+      options: [
+        { instanceId: 'a2-ally-jinn', cardId: 'enraged-jinn', ownerId: 'a2', sublabel: 'Ally Summon' },
+        { instanceId: 'b1-def', cardId: 'raider', ownerId: 'b1', sublabel: 'Enemy Summon' },
+      ],
+      allowSkip: false,
+    });
+    const dmgView = sanitizeStateForPlayer(state, 'a1');
+    const dmgChoice = chooseNextCpuAction(dmgView, 'tactical');
+    expect(dmgChoice).toEqual({
+      type: 'RESOLVE_EFFECT_CHOICE',
+      promptId: 'dmg-prompt-1',
+      chosenInstanceId: 'b1-def',
+    });
+  });
+
+  it('2v2 CPU activates a helpful face-down Jinn Adviser on its ally side of the Hexagram', () => {
+    const state = make2v2State(true);
+    state.turnNumber = 3;
+    state.phase = 'LAY';
+    state.players.a1.turnBudgets.setUsed = true;
+    state.players.a1.summonZone = makeCard('a1-raider', 'raider', 'a1', true, 2);
+    state.players.a1.ritualZones[0] = makeCard('a1-pad1', 'raider', 'a1', true, 2);
+    state.players.a1.ritualZones[1] = makeCard('a1-pad2', 'raider', 'a1', true, 2);
+    // Ally a2 has face-down Jinn Adviser set on an earlier turn
+    const adv = makeCard('a2-adv', 'jinn-adviser', 'a2', false, 3);
+    adv.setOnTurn = 1;
+    state.players.a2.ritualZones[0] = adv;
+
+    const view = sanitizeStateForPlayer(state, 'a1');
+    const action = chooseNextCpuAction(view, 'tactical');
+    expect(action).toEqual({
+      type: 'ACTIVATE_RITUAL_CARD',
+      slotIndex: 0,
+      targetOwnerId: 'a2',
+    });
+  });
 });
