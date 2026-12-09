@@ -123,22 +123,44 @@ function splitEffectAndQuote(rawEffect: string): {
   quote?: string;
   quoteAuthor?: string;
 } {
-  const parts = rawEffect
-    .split(/\s*\/\s*/)
+  // Split on "/" dividers OR blank lines so quotes separated by newlines or "/" both separate cleanly
+  const chunks = rawEffect
+    .split(/\s*\/\s*|\r?\n\s*\r?\n/)
+    .flatMap((chunk) => {
+      // Also split if a trailing line inside a chunk starts with a quoted flavor line (*"..." or "...")
+      const lines = chunk.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const out: string[] = [];
+      let buf: string[] = [];
+      for (const line of lines) {
+        const plain = line.replace(/[*_]/g, '').trim();
+        if (/^["“][^"”]+["”]/.test(plain)) {
+          if (buf.length > 0) {
+            out.push(buf.join(' '));
+            buf = [];
+          }
+          out.push(line);
+        } else {
+          buf.push(line);
+        }
+      }
+      if (buf.length > 0) out.push(buf.join(' '));
+      return out;
+    })
     .map((p) => p.trim())
     .filter(Boolean);
+
   let quote: string | undefined;
   let quoteAuthor: string | undefined;
   const effectParts: string[] = [];
 
-  for (const part of parts) {
-    const cleaned = part.replace(/^\*+|\*+$/g, '').trim();
-    const qm = cleaned.match(/^"([^"]+)"\s*(?:-\s*(.+))?$/);
+  for (const part of chunks) {
+    const cleaned = part.replace(/\*/g, '').replace(/__/g, '').trim();
+    const qm = cleaned.match(/^["“]([^"”]+)["”]\s*(?:[-–—~]\s*(.+))?$/);
     if (qm) {
       quote = qm[1].trim();
-      if (qm[2]) quoteAuthor = qm[2].replace(/\*+$/g, '').trim();
+      if (qm[2]) quoteAuthor = qm[2].trim();
     } else {
-      effectParts.push(part.replace(/\*/g, '').replace(/__/g, '').trim());
+      effectParts.push(cleaned);
     }
   }
   return { effectText: effectParts.join(' '), quote, quoteAuthor };
