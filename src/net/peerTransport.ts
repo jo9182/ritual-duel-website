@@ -56,8 +56,8 @@ export class RitualPeerTransport {
       this.callbacks.onStatusChange(
         'waiting-for-guest',
         maxPeers > 1
-          ? `2v2 Room ${roomCode} open — awaiting up to ${maxPeers} duelists.`
-          : `Room ${roomCode} open — awaiting challenger.`
+          ? `2v2 Room ${roomCode} open, awaiting up to ${maxPeers} duelists.`
+          : `Room ${roomCode} open, awaiting challenger.`
       );
     });
 

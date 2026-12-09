@@ -7,7 +7,7 @@ export const MARGIN_NOTES: MarginNote[] = [
   // Rules reminders with personality
   {
     tag: 'tip',
-    text: 'Never let your Summoned Spirit outgrow your Ritual Level—the Abyss does not issue refunds.',
+    text: 'Never let your Summoned Spirit outgrow your Ritual Level: the Abyss does not issue refunds.',
   },
   {
     tag: 'tip',
@@ -27,7 +27,7 @@ export const MARGIN_NOTES: MarginNote[] = [
   },
   {
     tag: 'tip',
-    text: "Immortal keeps a spirit out of the Cemetery—it does NOT stop overflow damage from hitting your face. Nice try.",
+    text: "Immortal keeps a spirit out of the Cemetery, but it does NOT stop overflow damage from hitting your face. Nice try.",
   },
   {
     tag: 'tip',
@@ -47,7 +47,7 @@ export const MARGIN_NOTES: MarginNote[] = [
   },
   {
     tag: 'tip',
-    text: 'You can flip as many already-set Ritual cards per turn as you want—just never on the turn you set them.',
+    text: 'You can flip as many already-set Ritual cards per turn as you want, just never on the turn you set them.',
   },
   {
     tag: 'tip',

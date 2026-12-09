@@ -177,8 +177,8 @@ export function createInitialGameState(opts: CreateMatchOptions): GameState {
     addLog(
       state,
       format === '2v2'
-        ? 'The twin Hexagrams are unrolled! Opening hands drawn — Begin Draw Phase.'
-        : 'The parchment is unrolled. Opening hands drawn — Begin Draw Phase.',
+        ? 'The twin Hexagrams are unrolled! Opening hands drawn. Begin Draw Phase.'
+        : 'The parchment is unrolled. Opening hands drawn. Begin Draw Phase.',
       'phase'
     );
   } else {
@@ -206,7 +206,7 @@ function checkWinConditions(state: GameState): void {
       const winningTeam: TeamId = teamAFell ? 'teamB' : 'teamA';
       const victim = state.players[zeroPlayers[0]];
       state.winnerId = winningTeam;
-      state.winReason = `${victim.name} reached 0 Fortitude — ${state.teams[winningTeam].name} wins the Hexagram Duel!`;
+      state.winReason = `${victim.name} reached 0 Fortitude. ${state.teams[winningTeam].name} wins the Hexagram Duel!`;
       state.phase = 'GAME_OVER';
       addLog(state, `${state.teams[winningTeam].name} wins the 2v2 Ritual Duel!`, 'system');
       return;
@@ -250,7 +250,7 @@ function drawCards(
         if (state.format === '2v2' && state.teams && player.teamId) {
           const winningTeam: TeamId = player.teamId === 'teamA' ? 'teamB' : 'teamA';
           state.winnerId = winningTeam;
-          state.winReason = `${player.name} decked out — ${state.teams[winningTeam].name} wins!`;
+          state.winReason = `${player.name} decked out. ${state.teams[winningTeam].name} wins!`;
         } else {
           const opp = getOpponentIds(state, playerId)[0];
           state.winnerId = opp ?? 'DRAW_ALL_LOSE';
@@ -291,7 +291,7 @@ function notifyCardDestroyedOnField(state: GameState): void {
               sourceCardName: name,
               sourceInstanceId: c.instanceId,
               keywordTag: 'Transform',
-              title: 'Blackout Reached 4 D Counters — Transform!',
+              title: 'Blackout Reached 4 D Counters: Transform!',
               description:
                 'Transform: Tribute Blackout (does not count as destruction), transfer all D counters, and lay Blackout the Heavy Metal Anarch in the same zone without Fatigue.',
               options: [
@@ -487,7 +487,7 @@ function handleFailedVampireRecall(state: GameState, playerId: PlayerId, card: C
       sourceCardName: 'Failed Vampire',
       sourceInstanceId: card.instanceId,
       keywordTag: 'Recall',
-      title: 'Failed Vampire Recalled — Summon to Field?',
+      title: 'Failed Vampire Recalled: Summon to Field?',
       description:
         'Failed Vampire was Recalled! Choose an empty Ritual Zone to summon it face-up, or skip to keep it in your hand.',
       options: emptySlots,
@@ -543,7 +543,7 @@ function destroyFieldCard(
         sourceCardName: def?.name ?? 'Blackout the Heavy Metal Anarch',
         sourceInstanceId: card.instanceId,
         keywordTag: 'Tribute',
-        title: 'Blackout Anarch — Tribute to Survive?',
+        title: 'Blackout Anarch: Tribute to Survive?',
         description:
           'Blackout the Heavy Metal Anarch would be destroyed! Choose a card in your Ritual Zone to Tribute (does not count as destruction) to negate its destruction and set its Fortitude to 1, or skip to let it be destroyed.',
         options: tributeOpts,
@@ -619,7 +619,7 @@ function destroyFieldCard(
         sourceCardId: def.id,
         sourceCardName: def.name,
         keywordTag: 'Call',
-        title: 'Jinn Child Triggered — Call a Jinn!',
+        title: 'Jinn Child Triggered: Call a Jinn!',
         description:
           'Jinn Child was destroyed by your opponent! Choose a LV.3 or lower Jinn from your deck to Call to your hand (your deck will shuffle). Enraged Jinn counts its reduced level here while Revenge counters are on the opponent\u2019s field.',
         options: jinnOptions,
@@ -637,7 +637,7 @@ function destroyFieldCard(
         sourceCardId: def.id,
         sourceCardName: def.name,
         keywordTag: 'Destruction',
-        title: 'Jinn Child Destroyed — Place Revenge Counters!',
+        title: 'Jinn Child Destroyed: Place Revenge Counters!',
         description:
           'Jinn Child was destroyed by your opponent! Choose an opponent’s Spirit to receive +2 Revenge counters.',
         options: spiritTargets,
@@ -668,7 +668,7 @@ function destroyFieldCard(
         playerId: killer.playerId,
         sourceCardId: 'nine-eyed-eel',
         sourceCardName: 'Nine-Eyed Eel',
-        title: 'Nine-Eyed Eel Triggered — Call a Vampire!',
+        title: 'Nine-Eyed Eel Triggered: Call a Vampire!',
         description: `Nine-Eyed Eel destroyed a LV.${def.level} card. Choose a Vampire of LV.${def.level} or lower from your deck (deck shuffles).`,
         options: vampOptions,
         allowSkip: true,
@@ -752,7 +752,7 @@ function resolveTrapOnDestruction(
         if (victim) {
           addLog(
             state,
-            `False Gift has no free zone — destroys ${CARD_BY_ID[victim.cardId]?.name ?? 'a Ritual card'} in ${opp.name}'s Ritual Zone ${destroyIdx + 1} to make room!`,
+            `False Gift has no free zone, so it destroys ${CARD_BY_ID[victim.cardId]?.name ?? 'a Ritual card'} in ${opp.name}'s Ritual Zone ${destroyIdx + 1} to make room!`,
             'effect'
           );
           destroyFieldCard(state, oppId, victim, 'ritual', destroyIdx);
@@ -813,7 +813,7 @@ function resolveTrapOnDestruction(
         sourceCardId: def.id,
         sourceCardName: def.name,
         keywordTag: 'Destruction',
-        title: 'Possessed Pot — Curse an Item!',
+        title: 'Possessed Pot: Curse an Item!',
         description:
           'Choose a face-up Item on the field. Every Restoration Phase it will deal 5 damage to its controller’s Summoned Spirit.',
         options: itemTargets,
@@ -873,7 +873,7 @@ function resolveTrapOnDestruction(
         playerId: trapOwnerId,
         sourceCardId: def.id,
         sourceCardName: def.name,
-        title: 'Wax Seal of Grudges — Recall!',
+        title: 'Wax Seal of Grudges: Recall!',
         description: 'Choose a LV.2 or lower Spirit from your Cemetery to Recall to your hand.',
         options: recallOpts,
         allowSkip: true,
@@ -933,7 +933,7 @@ function resolveOnEnterEffects(
         playerId,
         sourceCardId: def.id,
         sourceCardName: def.name,
-        title: 'Suna the Merchant — Call an Item!',
+        title: 'Suna the Merchant: Call an Item!',
         description: 'Choose a Magic card with Item lore from your deck to add to your hand (deck shuffles).',
         options: opts,
         allowSkip: true,
@@ -961,7 +961,7 @@ function resolveOnEnterEffects(
         playerId,
         sourceCardId: def.id,
         sourceCardName: def.name,
-        title: 'The Phantom Gunman — Call a Firearm!',
+        title: 'The Phantom Gunman: Call a Firearm!',
         description: 'Choose a card with Firearm lore from your deck to add to your hand (deck shuffles).',
         options: opts,
         allowSkip: true,
@@ -987,7 +987,7 @@ function resolveOnEnterEffects(
         sourceCardId: def.id,
         sourceCardName: def.name,
         keywordTag: 'Recall',
-        title: 'Recall — Choose a Card from Cemetery!',
+        title: 'Recall: Choose a Card from Cemetery!',
         description: 'Choose any card from your Cemetery to Recall back to your hand.',
         options: player.cemetery.map((c) => ({
           instanceId: c.instanceId,
@@ -1010,7 +1010,7 @@ function resolveOnEnterEffects(
         sourceCardId: def.id,
         sourceCardName: def.name,
         keywordTag: 'Action',
-        title: 'Forget — Send a Card to Cemetery!',
+        title: 'Forget: Send a Card to Cemetery!',
         description: 'Choose any card from your deck to send to your Cemetery (your deck will shuffle).',
         options: player.deck.map((c) => ({
           instanceId: c.instanceId,
@@ -1063,7 +1063,7 @@ function resolveOnEnterEffects(
         sourceCardId: def.id,
         sourceCardName: def.name,
         keywordTag: 'Call',
-        title: 'Gift of the Three-Eyed Tribe — Fetch a Land!',
+        title: 'Gift of the Three-Eyed Tribe: Fetch a Land!',
         description: 'Call, Recall, or Dredge a Land card to your hand, then this card is destroyed.',
         options: landOpts,
         allowSkip: true,
@@ -1112,7 +1112,7 @@ function resolveOnEnterEffects(
           sourceCardId: def.id,
           sourceCardName: def.name,
           keywordTag: 'Scry',
-          title: `Open Information — Scry (${i + 1}/${count})!`,
+          title: `Open Information: Scry (${i + 1}/${count})!`,
           description: 'Choose a face-down opponent Ritual card to peek at.',
           options: oppTargets,
           allowSkip: true,
@@ -1150,7 +1150,7 @@ function resolveOnEnterEffects(
         playerId,
         sourceCardId: def.id,
         sourceCardName: def.name,
-        title: 'Recast — Repeat an On-Summon / Activation Effect!',
+        title: 'Recast: Repeat an On-Summon / Activation Effect!',
         description: 'Choose a face-up card on your field to activate its on-summon or activation effect again.',
         options: faceUpOpts,
         allowSkip: true,
@@ -1548,7 +1548,7 @@ function runEndPhase(state: GameState, activeId: PlayerId): void {
     landUsed: false,
   };
   state.phase = 'DRAW';
-  addLog(state, `— Turn ${state.turnNumber}: ${nextPlayer.name}'s Draw Phase —`, 'phase');
+  addLog(state, `Turn ${state.turnNumber}: ${nextPlayer.name}'s Draw Phase`, 'phase');
 }
 
 function findAndRemoveCard(
@@ -1638,8 +1638,8 @@ export function applyGameAction(
         addLog(state, `Unanimous pact sealed! ${state.players[votes[0]].name} wins!`, 'system');
       } else {
         state.winnerId = 'DRAW_ALL_LOSE';
-        state.winReason = 'Duelists could not agree unanimously — all lose!';
-        addLog(state, `The pact failed — no unanimous agreement, so everyone loses!`, 'system');
+        state.winReason = 'Duelists could not agree unanimously, so all lose!';
+        addLog(state, `The pact failed: no unanimous agreement, so everyone loses!`, 'system');
       }
       state.phase = 'GAME_OVER';
     }
@@ -1700,12 +1700,12 @@ export function applyGameAction(
       const tied = state.turnOrder.filter((pid) => state.players[pid].initiativeRoll === maxRoll);
       if (tied.length > 1) {
         state.lastRollSummary = `Tie! ${summaryPairs}. Roll again to break the tie!`;
-        addLog(state, `Tie at ${maxRoll}! (${summaryPairs}) — Tied duelists re-roll.`, 'phase');
+        addLog(state, `Tie at ${maxRoll}! (${summaryPairs}). Tied duelists re-roll.`, 'phase');
         for (const pid of tied) {
           state.players[pid].initiativeRoll = null;
         }
       } else {
-        state.lastRollSummary = `${summaryPairs} — ${state.players[tied[0]].name} goes first!`;
+        state.lastRollSummary = `${summaryPairs}: ${state.players[tied[0]].name} goes first!`;
         const winnerIdx = state.turnOrder.indexOf(tied[0]);
         state.activePlayerIndex = winnerIdx;
         for (const pid of state.turnOrder) {
@@ -1921,7 +1921,7 @@ export function applyGameAction(
               sourceCardId: prompt.sourceCardId,
               sourceCardName: prompt.sourceCardName,
               keywordTag: 'Dredge',
-              title: 'Abyssal Lure — Dredge a Spirit!',
+              title: 'Abyssal Lure: Dredge a Spirit!',
               description: 'Choose a Spirit from your Abyss to add to your hand.',
               options: abyssSpirits,
               allowSkip: true,
@@ -2136,7 +2136,7 @@ export function applyGameAction(
           playerId: actorId,
           sourceCardId: def.id,
           sourceCardName: def.name,
-          title: 'Dyzamite — Deal 5 Damage!',
+          title: 'Dyzamite: Deal 5 Damage!',
           description: 'Choose any card in a Ritual or Summon Zone to deal 5 damage to, then destroy Dyzamite.',
           options: targets,
           allowSkip: true,
@@ -2175,7 +2175,7 @@ export function applyGameAction(
           sourceCardId: def.id,
           sourceCardName: def.name,
           keywordTag: 'Tribute',
-          title: 'Bath of Blood — Tribute a Ritual Spirit!',
+          title: 'Bath of Blood: Tribute a Ritual Spirit!',
           description: `Choose a Spirit in your Ritual Zone to Tribute and fully restore ${summonDef.name}'s Fortitude.`,
           options: ritualSpirits,
           allowSkip: true,
@@ -2304,7 +2304,7 @@ export function applyGameAction(
         if (!isCombatUnlocked(state)) {
           addLog(
             state,
-            'Combat skipped — combat cannot be entered until every duelist has had a Draw phase.',
+            'Combat skipped: combat cannot be entered until every duelist has had a Draw phase.',
             'phase'
           );
           state.phase = 'END';
@@ -2649,7 +2649,7 @@ export function applyGameAction(
             playerId: activeId,
             sourceCardId: def.id,
             sourceCardName: def.name,
-            title: 'Ast-spn — Call an Abyssal Spirit!',
+            title: 'Ast-spn: Call an Abyssal Spirit!',
             description: 'Choose an Abyssal spirit from your deck to Call to hand (deck shuffles, then mills 5 cards).',
             options: abyssOpts,
             allowSkip: true,
@@ -2703,7 +2703,7 @@ export function applyGameAction(
             sourceCardId: def.id,
             sourceCardName: def.name,
             keywordTag: 'Scry 1',
-            title: 'Bessel the Home Defender — Scry 1!',
+            title: 'Bessel the Home Defender: Scry 1!',
             description: `You revealed your set ${CARD_BY_ID[ownSet.cardId]?.name}. Choose an opponent’s face-down Ritual card to peek at.`,
             options: oppHiddenOpts,
             allowSkip: true,
@@ -2754,7 +2754,7 @@ export function applyGameAction(
           playerId: activeId,
           sourceCardId: def.id,
           sourceCardName: def.name,
-          title: 'Deep One Harbinger — Flip a Spirit!',
+          title: 'Deep One Harbinger: Flip a Spirit!',
           description: 'Choose a Spirit in your Ritual Zone to flip face-up or face-down (does not count as summoning).',
           options: spiritOpts,
           allowSkip: true,
@@ -2810,7 +2810,7 @@ export function applyGameAction(
           playerId: activeId,
           sourceCardId: def.id,
           sourceCardName: def.name,
-          title: 'Our Lady of the Crimson Night — Blood Recall',
+          title: 'Our Lady of the Crimson Night: Blood Recall',
           description: 'Choose a Spirit from your Cemetery to Recall by paying its Fortitude cost (half for Vampires).',
           options: opts,
           allowSkip: true,
@@ -2872,7 +2872,7 @@ export function applyGameAction(
           playerId: activeId,
           sourceCardId: def.id,
           sourceCardName: def.name,
-          title: 'Dyzamite — Deal 5 Damage!',
+          title: 'Dyzamite: Deal 5 Damage!',
           description: 'Choose any card in a Ritual or Summon Zone to deal 5 damage to, then destroy Dyzamite.',
           options: targets,
           allowSkip: true,
@@ -2899,7 +2899,7 @@ export function applyGameAction(
           sourceCardId: def.id,
           sourceCardName: def.name,
           keywordTag: 'Dredge',
-          title: 'Abyssal Lure — Discard 1 Card!',
+          title: 'Abyssal Lure: Discard 1 Card!',
           description: 'Choose a card from your hand to discard, then Dredge a Spirit from your Abyss.',
           options: player.hand.map((c) => ({
             instanceId: c.instanceId,
@@ -2927,7 +2927,7 @@ export function applyGameAction(
           sourceCardId: def.id,
           sourceCardName: def.name,
           keywordTag: 'Gear',
-          title: 'The Grape Box — Shift Element!',
+          title: 'The Grape Box: Shift Element!',
           description: 'Discard a card from your hand to change The Grape Box to that card’s element for the turn.',
           options: elementalHand.map((c) => ({
             instanceId: c.instanceId,
@@ -2968,7 +2968,7 @@ export function applyGameAction(
           sourceCardId: def.id,
           sourceCardName: def.name,
           keywordTag: 'Tribute',
-          title: 'Bath of Blood — Tribute a Ritual Spirit!',
+          title: 'Bath of Blood: Tribute a Ritual Spirit!',
           description: `Choose a Spirit in your Ritual Zone to Tribute and fully restore ${summonDef.name}'s Fortitude.`,
           options: ritualSpirits,
           allowSkip: true,
@@ -3060,7 +3060,7 @@ function applyOverrideAction(
       target.fortitude += action.delta;
       addLog(
         state,
-        `[Table Override by ${actorName}] ${target.name} Fortitude ${action.delta >= 0 ? '+' : ''}${action.delta} (now ${target.fortitude})${action.note ? ` — ${action.note}` : ''}`,
+        `[Table Override by ${actorName}] ${target.name} Fortitude ${action.delta >= 0 ? '+' : ''}${action.delta} (now ${target.fortitude})${action.note ? `: ${action.note}` : ''}`,
         'override'
       );
       checkWinConditions(state);

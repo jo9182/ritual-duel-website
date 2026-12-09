@@ -1164,7 +1164,7 @@ export const DuelTable: React.FC = () => {
                     </span>
                     <div className="zone-slot-box" data-instance-id={slot?.instanceId}>
                       {slot === null ? (
-                        <span className="zone-slot-label">—</span>
+                        <span className="zone-slot-label">-</span>
                       ) : !isHiddenCard(slot) ? (
                         <RitualCard
                           card={CARD_BY_ID[slot.cardId]}
@@ -1720,7 +1720,7 @@ export const DuelTable: React.FC = () => {
             <section className="ally-hand-strip">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                 <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.84rem', color: '#1a5e63' }}>
-                  ⬡ ALLY HAND — {ally.name} ({ally.hand.length})
+                  ⬡ ALLY HAND: {ally.name} ({ally.hand.length})
                 </strong>
                 <span className="marginalia" style={{ fontSize: '0.78rem' }}>
                   Teammate visibility · Click any card on {ally.name}&apos;s side of the Hexagram to activate it
@@ -1869,7 +1869,7 @@ export const DuelTable: React.FC = () => {
                   <div key={pid}>
                     {p.name}:{' '}
                     <strong>
-                      {p.initiativeRoll ? `${['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'][p.initiativeRoll - 1]} (${p.initiativeRoll})` : '—'}
+                      {p.initiativeRoll ? `${['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'][p.initiativeRoll - 1]} (${p.initiativeRoll})` : '-'}
                     </strong>
                   </div>
                 );
@@ -2055,7 +2055,7 @@ export const DuelTable: React.FC = () => {
             <h2 style={{ fontSize: '1.7rem', color: 'var(--wax-crimson)' }}>Pact of Unanimous Victory</h2>
             <p>
               All duelists reached 0 Fortitude simultaneously! Per the sacred rules of Ritual Duel, you must{' '}
-              <strong>unanimously agree on a winner</strong>—or everyone loses!
+              <strong>unanimously agree on a winner</strong>, or everyone loses!
             </p>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: '1rem' }}>
               {viewState.turnOrder.map((pid) => (

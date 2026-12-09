@@ -158,7 +158,7 @@ export class RitualWsTransport {
       const delayMs = Math.min(8000, 600 * Math.pow(1.7, this.reconnectAttempts - 1));
       this.callbacks.onStatusChange(
         'disconnected',
-        `Connection dropped — reconnecting (${this.reconnectAttempts}/6)...`
+        `Connection dropped, reconnecting (${this.reconnectAttempts}/6)...`
       );
       this.reconnectTimer = setTimeout(() => {
         this.openSocket('Reconnecting to Cloudflare room...');

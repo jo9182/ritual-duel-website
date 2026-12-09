@@ -3,7 +3,7 @@ import { CardDefinition, CoreElement, Element } from '../types/card';
 export const CORE_ELEMENTS: CoreElement[] = ['wood', 'fire', 'earth', 'metal', 'water'];
 
 /**
- * Regenerative (Creative) Cycle — outer pentagon clockwise:
+ * Regenerative (Creative) Cycle: outer pentagon clockwise:
  * Wood -> Fire -> Earth -> Metal -> Water -> Wood
  */
 export const REGEN_NEXT: Record<CoreElement, CoreElement> = {
@@ -15,7 +15,7 @@ export const REGEN_NEXT: Record<CoreElement, CoreElement> = {
 };
 
 /**
- * Degenerative (Controlling) Cycle — inner pentagram star:
+ * Degenerative (Controlling) Cycle: inner pentagram star:
  * Wood -> Earth -> Water -> Fire -> Metal -> Wood
  */
 export const DEGEN_NEXT: Record<CoreElement, CoreElement> = {
@@ -69,8 +69,8 @@ export const ELEMENT_META: Record<
     label: 'Unaligned',
     color: '#4a3a28',
     bgTint: 'rgba(74, 58, 40, 0.08)',
-    verbRegen: '—',
-    verbDegen: '—',
+    verbRegen: '-',
+    verbDegen: '-',
   },
 };
 

@@ -218,7 +218,7 @@ export const TableOverrideDrawer: React.FC<{
               }}
             >
               <strong style={{ fontFamily: 'var(--font-display)' }}>
-                {CARD_BY_ID[summonCard.cardId]?.name} — Live ATK Math
+                {CARD_BY_ID[summonCard.cardId]?.name}: Live ATK Math
               </strong>
               <div style={{ marginTop: 4 }}>Base Attack: {summonBd.baseAttack}</div>
               {summonBd.modifiers.length === 0 ? (
@@ -227,7 +227,7 @@ export const TableOverrideDrawer: React.FC<{
                 <ul style={{ margin: '4px 0', paddingLeft: '1.1rem' }}>
                   {summonBd.modifiers.map((m, i) => (
                     <li key={i} style={{ color: m.delta >= 0 ? '#235834' : '#a6281c' }}>
-                      {m.delta >= 0 ? `+${m.delta}` : m.delta} — {m.label}
+                      {m.delta >= 0 ? `+${m.delta}` : m.delta}: {m.label}
                     </li>
                   ))}
                 </ul>

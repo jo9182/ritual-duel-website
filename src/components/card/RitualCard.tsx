@@ -146,7 +146,7 @@ export const RitualCard: React.FC<RitualCardProps> = ({
   );
 
   // =========================================================================
-  // OFFICIAL ("CLASSIC") TRIANGLE LAYOUT — faithful to the physical prototype
+  // OFFICIAL ("CLASSIC") TRIANGLE LAYOUT: faithful to the physical prototype
   // =========================================================================
   if (activeStyle === 'classic') {
     const elColor = ELEMENT_META[displayElement].color;
@@ -258,7 +258,7 @@ export const RitualCard: React.FC<RitualCardProps> = ({
             {card.quote && (
               <div className="rcard-quote">
                 &ldquo;{card.quote}&rdquo;
-                {card.quoteAuthor ? ` — ${card.quoteAuthor}` : ''}
+                {card.quoteAuthor ? ` - ${card.quoteAuthor}` : ''}
               </div>
             )}
           </div>
@@ -276,7 +276,7 @@ export const RitualCard: React.FC<RitualCardProps> = ({
   }
 
   // =========================================================================
-  // GRIMOIRE ("ENGRAVED") LAYOUT — original double-ruled design
+  // GRIMOIRE ("ENGRAVED") LAYOUT: original double-ruled design
   // =========================================================================
   return (
     <div
@@ -329,7 +329,7 @@ export const RitualCard: React.FC<RitualCardProps> = ({
             </div>
           </div>
 
-          {/* Art Frame — custom art or clean "placeholder" */}
+          {/* Art Frame: custom art or clean "placeholder" */}
           <div className="rcard-art-frame">{artContent}</div>
 
           {/* Keywords, Rules & Quote */}
@@ -354,7 +354,7 @@ export const RitualCard: React.FC<RitualCardProps> = ({
             {card.quote && (
               <div className="rcard-quote">
                 &ldquo;{card.quote}&rdquo;
-                {card.quoteAuthor ? ` — ${card.quoteAuthor}` : ''}
+                {card.quoteAuthor ? ` - ${card.quoteAuthor}` : ''}
               </div>
             )}
           </div>

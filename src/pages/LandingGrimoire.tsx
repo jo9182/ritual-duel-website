@@ -281,7 +281,7 @@ export const LandingGrimoire: React.FC = () => {
                 </div>
                 {publicRooms.length === 0 ? (
                   <div className="marginalia" style={{ fontSize: '0.82rem' }}>
-                    No public rooms open right now — hit <strong>Quick Match</strong> to open one!
+                    No public rooms open right now. Hit <strong>Quick Match</strong> to open one!
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 150, overflowY: 'auto' }}>

@@ -418,7 +418,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             ? `Cloudflare Edge room ${msg.roomCode} · Seated as ${msg.assignedSeatId.toUpperCase()}.`
             : guestSeat
               ? `${guestSeat.name} joined the Cloudflare room!`
-              : `Cloudflare Edge room ${msg.roomCode} open — awaiting challenger.`,
+              : `Cloudflare Edge room ${msg.roomCode} open, awaiting challenger.`,
       });
       return;
     }
@@ -1149,7 +1149,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       } catch {
         // fall through to hosting a public room
       }
-      pushToast(`No open ${format} rooms yet — opening a public room for challengers!`);
+      pushToast(`No open ${format} rooms yet, opening a public room for challengers!`);
       get().hostOnlineRoom(format, true);
     },
 
@@ -1344,7 +1344,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         } else {
           s.startCpuMatch(swapDecks ? p2Id : p1Id, swapDecks ? p1Id : p2Id, s.cpuDifficulty);
         }
-        pushToast(swapDecks ? 'Decks swapped — new duel dealt!' : 'Fresh duel dealt!');
+        pushToast(swapDecks ? 'Decks swapped, new duel dealt!' : 'Fresh duel dealt!');
         return;
       }
       if (s.mode === 'hotseat' || s.mode === 'solo') {
@@ -1356,7 +1356,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         } else {
           s.startLocalMatch(s.mode, swapDecks ? p2Id : p1Id, swapDecks ? p1Id : p2Id);
         }
-        pushToast(swapDecks ? 'Decks swapped — new duel dealt!' : 'Fresh duel dealt!');
+        pushToast(swapDecks ? 'Decks swapped, new duel dealt!' : 'Fresh duel dealt!');
         return;
       }
       if (s.mode === 'online-host') {

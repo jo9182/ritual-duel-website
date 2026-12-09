@@ -340,7 +340,7 @@ export const CardForge: React.FC = () => {
             </button>
             <h1 style={{ fontSize: '1.8rem' }}>The Card Forge</h1>
             <span className="marginalia">
-              Design custom Spirits, Magic &amp; Traps — playable immediately in Deck Builder, Hotseat &amp; Online P2P
+              Design custom Spirits, Magic &amp; Traps, playable immediately in Deck Builder, Hotseat &amp; Online P2P
             </span>
           </div>
 
@@ -441,7 +441,7 @@ export const CardForge: React.FC = () => {
                 >
                   {[1, 2, 3, 4, 5].map((lv) => (
                     <option key={lv} value={lv}>
-                      LV.{lv} — up to {maxCopiesForLevel(lv)} copies
+                      LV.{lv}: up to {maxCopiesForLevel(lv)} copies
                     </option>
                   ))}
                 </select>
@@ -709,7 +709,7 @@ export const CardForge: React.FC = () => {
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
                 <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.84rem' }}>
-                  CARD ARTWORK (OPTIONAL — DEFAULTS TO &ldquo;placeholder&rdquo;)
+                  CARD ARTWORK (OPTIONAL, DEFAULTS TO &ldquo;placeholder&rdquo;)
                 </strong>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <label className="ink-btn" style={{ padding: '0.3rem 0.7rem', fontSize: '0.84rem' }}>
@@ -814,7 +814,7 @@ export const CardForge: React.FC = () => {
                   </div>
                   {cloudCards.length === 0 ? (
                     <div className="marginalia" style={{ fontSize: '0.82rem' }}>
-                      No cards published yet — hit &ldquo;Publish Card to Cloud Library&rdquo; above!
+                      No cards published yet. Hit &ldquo;Publish Card to Cloud Library&rdquo; above!
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 200, overflowY: 'auto' }}>
@@ -1083,7 +1083,7 @@ export const CardForge: React.FC = () => {
                   </div>
                   {cloudCards.length === 0 ? (
                     <div className="marginalia" style={{ fontSize: '0.82rem' }}>
-                      No cards published yet — hit &ldquo;Publish Card to Cloud Library&rdquo; above!
+                      No cards published yet. Hit &ldquo;Publish Card to Cloud Library&rdquo; above!
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 200, overflowY: 'auto' }}>

@@ -348,7 +348,7 @@ function chooseLayPhaseAction(
     }
   }
 
-  // 2. Set or Play to Ritual Zone (1/turn) — critical to build Ritual Level!
+  // 2. Set or Play to Ritual Zone (1/turn): critical to build Ritual Level!
   if (!cpu.turnBudgets.setUsed && emptyRitualSlot >= 0 && hand.length > 0) {
     // 2a. Prefer playing a helpful face-up Action / Gear / Adviser / Booster if Ritual Level allows
     let bestFaceUp: { card: CardInstance; score: number } | null = null;
@@ -640,7 +640,7 @@ function chooseCombatPhaseAction(
 
     const targetDef = CARD_BY_ID[targetCard.cardId];
     if (!targetDef || targetDef.type !== 'spirit') {
-      // Never destroy a face-up False Gift sitting on the opponent's field — it's debuffing them!
+      // Never destroy a face-up False Gift sitting on the opponent's field: it's debuffing them!
       if (targetDef?.id === 'false-gift') return -50;
       return 7; // Clearing opponent Magic or Land (no overflow damage; only face-up Spirits pass overflow)
     }

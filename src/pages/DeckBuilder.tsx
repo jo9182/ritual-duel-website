@@ -528,7 +528,7 @@ export const DeckBuilder: React.FC = () => {
             <div style={{ maxHeight: 330, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
               {deckEntries.length === 0 ? (
                 <div className="marginalia" style={{ padding: '1rem 0', textAlign: 'center' }}>
-                  Empty grimoire — click + beneath cards to add them.
+                  Empty grimoire. Click + beneath cards to add them.
                 </div>
               ) : (
                 deckEntries.map(({ card, qty }) => (
@@ -667,7 +667,7 @@ export const DeckBuilder: React.FC = () => {
                   </div>
                   {communityDecks.length === 0 ? (
                     <span className="marginalia" style={{ fontSize: '0.78rem' }}>
-                      No shared cloud decks yet — hit Cloud Link to share yours!
+                      No shared cloud decks yet. Hit Cloud Link to share yours!
                     </span>
                   ) : (
                     communityDecks.map((d) => (

@@ -94,7 +94,7 @@ export const RulebookPage: React.FC = () => {
                 <li>Attacking a face-down set card immediately destroys it (triggering any <strong>Trap</strong>!).</li>
                 <li>Blocking requires the <strong>Blocker</strong> keyword (or a card effect like <em>Varney</em>).</li>
                 <li><strong>Overflow Damage:</strong> When a Spirit in the Summon Zone is destroyed (or is <em>Immortal</em> at 0 Fortitude), excess attack damage rolls over to its controller&apos;s Fortitude.</li>
-                <li><strong>Winning:</strong> Start at <strong>20 Fortitude</strong>. Hit 0, deck out, or leave mid-game and you lose. If all players hit 0 simultaneously, you must unanimously agree on a winner—or everyone loses!</li>
+                <li><strong>Winning:</strong> Start at <strong>20 Fortitude</strong>. Hit 0, deck out, or leave mid-game and you lose. If all players hit 0 simultaneously, you must unanimously agree on a winner, or everyone loses!</li>
               </ul>
             </section>
           </div>

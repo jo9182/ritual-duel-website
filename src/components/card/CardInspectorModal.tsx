@@ -121,7 +121,7 @@ export const CardInspectorModal: React.FC<{
               }}
             >
               &ldquo;{card.quote}&rdquo;
-              {card.quoteAuthor && <span> — {card.quoteAuthor}</span>}
+              {card.quoteAuthor && <span> - {card.quoteAuthor}</span>}
             </blockquote>
           )}
 
@@ -140,15 +140,15 @@ export const CardInspectorModal: React.FC<{
               </strong>
               <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.2rem' }}>
                 <li>
-                  <strong>Empowered by:</strong> {regenBy ? ELEMENT_META[regenBy].label : '—'} (+level ATK)
+                  <strong>Empowered by:</strong> {regenBy ? ELEMENT_META[regenBy].label : '-'} (+level ATK)
                 </li>
                 <li>
-                  <strong>Weakened by:</strong> {degenBy ? ELEMENT_META[degenBy].label : '—'} (−level ATK)
+                  <strong>Weakened by:</strong> {degenBy ? ELEMENT_META[degenBy].label : '-'} (−level ATK)
                 </li>
                 <li>
                   <strong>In Ritual Zone:</strong> Gives +{card.level} ATK to{' '}
-                  {boosts ? ELEMENT_META[boosts].label : '—'} spirits, −{card.level} ATK to{' '}
-                  {weakens ? ELEMENT_META[weakens].label : '—'} spirits.
+                  {boosts ? ELEMENT_META[boosts].label : '-'} spirits, −{card.level} ATK to{' '}
+                  {weakens ? ELEMENT_META[weakens].label : '-'} spirits.
                 </li>
               </ul>
             </div>

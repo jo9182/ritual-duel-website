@@ -34,7 +34,7 @@ export const PrintSheetModal: React.FC<{
         }}
       >
         <div>
-          <h3 style={{ fontSize: '1.2rem' }}>Print-and-Play Sheet — {deckName}</h3>
+          <h3 style={{ fontSize: '1.2rem' }}>Print-and-Play Sheet: {deckName}</h3>
           <span className="marginalia">
             {cardIds.length} cards calibrated to exact 2.5&quot; × 3.5&quot; poker size (3×3 per Letter page). Enable &ldquo;Background graphics&rdquo; in your print dialog.
           </span>
