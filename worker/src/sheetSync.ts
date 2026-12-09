@@ -101,17 +101,19 @@ function detectKeywords(text: string, lore: string[]): CardKeyword[] {
   for (const [id, re] of checks) {
     if (re.test(text)) add(id);
   }
-  const diss = text.match(/dissipation\s+(\d+)/i);
-  if (diss) add('Dissipation', Number(diss[1]));
-  const scry = text.match(/scry\s+(\d+)/i);
-  if (scry) add('Scry', Number(scry[1]));
-  const mill = text.match(/mill\s+(\d+)/i);
-  if (mill) add('Mill', Number(mill[1]));
-  const swarm = text.match(/swarming\s*[*_\s]*([a-z0-9-]+)/i);
+  // Match Dissipation (including Jonah's common sheet spelling "dissepastion") & parameterized X values
+  const plainText = text.replace(/[*_]/g, '');
+  const diss = plainText.match(/\bdiss[ie]pa[st]\w*\s+(\d+|x)\b/i);
+  if (diss) add('Dissipation', /^\d+$/.test(diss[1]) ? Number(diss[1]) : 'X');
+  const scry = plainText.match(/\bscry\s+(\d+|x)\b/i);
+  if (scry) add('Scry', /^\d+$/.test(scry[1]) ? Number(scry[1]) : 'X');
+  const mill = plainText.match(/\bmill\s+(\d+|x)\b/i);
+  if (mill) add('Mill', /^\d+$/.test(mill[1]) ? Number(mill[1]) : 'X');
+  const swarm = plainText.match(/\bswarming\s+([a-z0-9-]+)/i);
   if (swarm) add('Swarming', swarm[1]);
-  const trans = text.match(/transformation\s*\(([^)]+)\)/i);
+  const trans = plainText.match(/\btransformation\s*\(([^)]+)\)/i);
   if (trans) add('Transformation', trans[1].trim());
-  const gear = text.match(/gear\s*[\[(]([^\]\)]+)[\])]/i);
+  const gear = plainText.match(/\bgear\s*[\[(]([^\]\)]+)[\])]/i);
   if (gear) add('Gear', gear[1].trim());
   if (lore.some((l) => l.toLowerCase() === 'land')) add('Land');
   if (lore.some((l) => l.toLowerCase() === 'action')) add('Action');
@@ -250,17 +252,21 @@ export async function syncCardsFromGoogleSheet(): Promise<SheetSyncResult> {
 
     const rawAtk = col(row, 'attack');
     const rawFort = col(row, 'fortitude');
+    const rawEl = col(row, 'element');
     const atkNum = Number(rawAtk);
     const fortNum = Number(rawFort);
+    const isLandRow = lore.some((l) => l.toLowerCase() === 'land');
     const isTrapRow =
       currentSection === 'trap' ||
       existing?.type === 'trap' ||
       lore.some((l) => l.toLowerCase() === 'trap') ||
-      /\btrap\b/i.test(col(row, 'card_background'));
+      /\btrap\b/i.test(col(row, 'card_background')) ||
+      // On Jonah's sheet, Traps are non-Land cards with no Attack and no Element
+      (!isLandRow && rawAtk === '' && parseElement(rawEl) === 'none');
     const isSpiritRow = !isTrapRow && rawAtk !== '' && Number.isFinite(atkNum);
     const type: 'spirit' | 'magic' | 'trap' = isTrapRow ? 'trap' : isSpiritRow ? 'spirit' : 'magic';
 
-    const element: Element = type === 'trap' ? 'none' : parseElement(col(row, 'element'));
+    const element: Element = type === 'trap' ? 'none' : parseElement(rawEl);
     const level = id === 'explosive-letter' ? 3 : parseLevel(rawLevel);
     const keywords = detectKeywords(rawEffect, lore);
 
