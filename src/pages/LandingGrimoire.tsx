@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { BookOpen, Bot, Hammer, Layers, Settings, Swords, Users } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { BookOpen, Bot, Globe, Hammer, Layers, RefreshCw, Settings, Swords, Users, Zap } from 'lucide-react';
 import { MARGIN_NOTES } from '../data/marginNotes';
 import { CpuDifficulty } from '../engine/cpuAi';
 import { useGameStore } from '../store/gameStore';
@@ -14,6 +14,10 @@ export const LandingGrimoire: React.FC = () => {
     setSelectedDeckId,
     hostOnlineRoom,
     joinOnlineRoom,
+    quickMatchOnline,
+    publicRooms,
+    loadingPublicRooms,
+    refreshPublicRooms,
     startLocalMatch,
     startCpuMatch,
     start2v2LocalMatch,
@@ -30,7 +34,14 @@ export const LandingGrimoire: React.FC = () => {
   const [allyDeckId, setAllyDeckId] = useState(decks[0]?.id ?? '');
   const [localFormat, setLocalFormat] = useState<'1v1' | '2v2'>('1v1');
   const [onlineHostFormat, setOnlineHostFormat] = useState<'1v1' | '2v2'>('1v1');
+  const [showPublicBrowser, setShowPublicBrowser] = useState(false);
   const [noteIdx, setNoteIdx] = useState(() => Math.floor(Math.random() * MARGIN_NOTES.length));
+
+  useEffect(() => {
+    if (showPublicBrowser) {
+      refreshPublicRooms();
+    }
+  }, [showPublicBrowser, refreshPublicRooms]);
 
   const nextNote = () => setNoteIdx((i) => (i + 1) % MARGIN_NOTES.length);
   const currentNote = MARGIN_NOTES[noteIdx];
@@ -201,12 +212,23 @@ export const LandingGrimoire: React.FC = () => {
                 ? 'Host a 2–4 player Shared Hexagram room (fill open seats with CPUs for Co-op, with private Team Chat).'
                 : 'Connect two devices directly with a room code or QR link.'}
             </p>
-            <button
-              className="ink-btn ink-btn-crimson"
-              onClick={() => hostOnlineRoom(onlineHostFormat)}
-            >
-              {onlineHostFormat === '2v2' ? 'Host 2v2 / Co-op Room' : 'Host Room'}
-            </button>
+            <div style={{ display: 'flex', gap: '0.45rem' }}>
+              <button
+                className="ink-btn ink-btn-crimson"
+                style={{ flex: 1 }}
+                onClick={() => hostOnlineRoom(onlineHostFormat, false)}
+              >
+                {onlineHostFormat === '2v2' ? 'Host 2v2 Room' : 'Host Room'}
+              </button>
+              <button
+                className="ink-btn ink-btn-primary"
+                style={{ flex: 1 }}
+                onClick={() => quickMatchOnline(onlineHostFormat)}
+                title="Join an open public room or open one for others to join"
+              >
+                <Zap size={15} /> Quick Match
+              </button>
+            </div>
             <div style={{ display: 'flex', gap: '0.45rem' }}>
               <input
                 className="ink-input"
@@ -226,6 +248,77 @@ export const LandingGrimoire: React.FC = () => {
                 Join
               </button>
             </div>
+            <button
+              type="button"
+              className="ink-btn ink-btn-ghost"
+              style={{ fontSize: '0.82rem', padding: '0.32rem 0.65rem' }}
+              onClick={() => setShowPublicBrowser((v) => !v)}
+            >
+              <Globe size={14} /> {showPublicBrowser ? 'Hide Public Rooms' : 'Browse Open Public Rooms'}
+            </button>
+            {showPublicBrowser && (
+              <div
+                style={{
+                  borderTop: '1px dashed var(--ink-hairline)',
+                  paddingTop: '0.5rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontFamily: 'var(--font-display)', fontSize: '0.76rem', color: 'var(--ink-sepia)' }}>
+                    OPEN PUBLIC CIRCLES ({publicRooms.length})
+                  </span>
+                  <button
+                    type="button"
+                    className="ink-btn ink-btn-ghost"
+                    style={{ fontSize: '0.72rem', padding: '2px 6px' }}
+                    onClick={() => refreshPublicRooms()}
+                  >
+                    <RefreshCw size={12} /> {loadingPublicRooms ? 'Scanning...' : 'Refresh'}
+                  </button>
+                </div>
+                {publicRooms.length === 0 ? (
+                  <div className="marginalia" style={{ fontSize: '0.82rem' }}>
+                    No public rooms open right now — hit <strong>Quick Match</strong> to open one!
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 150, overflowY: 'auto' }}>
+                    {publicRooms.map((r) => (
+                      <div
+                        key={r.roomCode}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 6,
+                          padding: '0.35rem 0.5rem',
+                          border: '1px solid var(--ink-hairline)',
+                          borderRadius: 4,
+                          background: 'rgba(255,250,238,0.85)',
+                          fontSize: '0.82rem',
+                        }}
+                      >
+                        <div>
+                          <strong>{r.hostName}</strong>{' '}
+                          <span className="marginalia">
+                            ({r.format === '2v2' ? '⬡ 2v2' : '1v1'} · {r.filledSeats}/{r.maxSeats} · {r.roomCode})
+                          </span>
+                        </div>
+                        <button
+                          className="ink-btn ink-btn-primary"
+                          style={{ fontSize: '0.74rem', padding: '2px 8px' }}
+                          onClick={() => joinOnlineRoom(r.roomCode)}
+                        >
+                          Join
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Local, Solo vs CPU & Practice */}

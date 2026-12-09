@@ -20,10 +20,49 @@ export function getConfiguredWorkerUrl(): string {
   return (envUrl?.trim() || DEFAULT_CF_WORKER_URL).replace(/\/+$/, '');
 }
 
-function toWsUrl(httpBase: string, roomCode: string, role: 'host' | 'guest', format: GameFormat): string {
+export interface PublicRoomSummary {
+  roomCode: string;
+  format: GameFormat;
+  hostName: string;
+  filledSeats: number;
+  maxSeats: number;
+  updatedAt: number;
+}
+
+export async function fetchPublicRooms(format?: GameFormat): Promise<PublicRoomSummary[]> {
+  const base = getConfiguredWorkerUrl();
+  if (!base) return [];
+  const q = format ? `?format=${format}` : '';
+  const res = await fetch(`${base}/lobby/rooms${q}`);
+  if (!res.ok) return [];
+  const data = (await res.json()) as { rooms?: PublicRoomSummary[] };
+  return Array.isArray(data.rooms) ? data.rooms : [];
+}
+
+export async function requestQuickMatch(
+  format: GameFormat
+): Promise<{ matched: boolean; roomCode?: string }> {
+  const base = getConfiguredWorkerUrl();
+  if (!base) return { matched: false };
+  const res = await fetch(`${base}/lobby/quickmatch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ format }),
+  });
+  if (!res.ok) return { matched: false };
+  return (await res.json()) as { matched: boolean; roomCode?: string };
+}
+
+function toWsUrl(
+  httpBase: string,
+  roomCode: string,
+  role: 'host' | 'guest',
+  format: GameFormat,
+  isPublic = false
+): string {
   const wsBase = httpBase.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
   const cleanCode = encodeURIComponent(roomCode.trim().toUpperCase());
-  return `${wsBase}/room/${cleanCode}?role=${role}&format=${format}`;
+  return `${wsBase}/room/${cleanCode}?role=${role}&format=${format}${isPublic ? '&public=1' : ''}`;
 }
 
 /**
@@ -49,13 +88,14 @@ export class RitualWsTransport {
     roomCode: string,
     role: 'host' | 'guest',
     format: GameFormat,
-    helloMsg: Extract<NetMessage, { type: 'HELLO' }>
+    helloMsg: Extract<NetMessage, { type: 'HELLO' }>,
+    isPublic = false
   ): void {
     this.dispose();
     this.disposed = false;
     this.reconnectAttempts = 0;
     this.helloMsg = helloMsg;
-    this.url = toWsUrl(workerBaseUrl, roomCode, role, format);
+    this.url = toWsUrl(workerBaseUrl, roomCode, role, format, isPublic);
     this.openSocket(
       role === 'host'
         ? `Opening Cloudflare room ${roomCode}...`

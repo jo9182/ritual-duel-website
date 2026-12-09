@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { ArrowLeft, Bot, Check, Copy, Link2, Play, RefreshCw, Users } from 'lucide-react';
+import { ArrowLeft, Bot, Check, Copy, Globe, Link2, Lock, Play, RefreshCw, Users } from 'lucide-react';
 import { CpuDifficulty } from '../engine/cpuAi';
 import { buildInviteUrl, LobbySeatInfo } from '../net/protocol';
 import { useGameStore } from '../store/gameStore';
@@ -10,6 +10,8 @@ export const OnlineLobby: React.FC = () => {
     mode,
     onlineFormat,
     onlineBackend,
+    roomIsPublic,
+    setRoomPublic,
     lobbySeats,
     localViewerId,
     roomCode,
@@ -208,11 +210,21 @@ export const OnlineLobby: React.FC = () => {
                 </button>
                 <button
                   className="ink-btn ink-btn-ghost"
-                  onClick={() => hostOnlineRoom(onlineFormat)}
+                  onClick={() => hostOnlineRoom(onlineFormat, roomIsPublic)}
                   title="Generate fresh room code"
                 >
                   <RefreshCw size={15} /> New Seal
                 </button>
+                {onlineBackend === 'cloudflare' && (
+                  <button
+                    className={`ink-btn ${roomIsPublic ? 'ink-btn-primary' : 'ink-btn-ghost'}`}
+                    onClick={() => setRoomPublic(!roomIsPublic)}
+                    title="Toggle whether this room appears in the Public Room Browser & Quick Match"
+                  >
+                    {roomIsPublic ? <Globe size={15} /> : <Lock size={15} />}
+                    {roomIsPublic ? 'Public Room' : 'Private Room'}
+                  </button>
+                )}
               </div>
             )}
           </div>

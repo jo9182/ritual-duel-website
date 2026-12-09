@@ -13,7 +13,13 @@ import { sanitizeStateForPlayer } from '../engine/sanitize';
 import { GameAction, GameFormat, GameState, PlayerId, PlayerViewState, TeamId } from '../engine/state';
 import { ConnectionStatus, RitualPeerTransport } from '../net/peerTransport';
 import { ChatEntry, generateRoomCode, LobbySeatInfo, NetMessage } from '../net/protocol';
-import { getConfiguredWorkerUrl, RitualWsTransport } from '../net/wsTransport';
+import {
+  fetchPublicRooms,
+  getConfiguredWorkerUrl,
+  PublicRoomSummary,
+  requestQuickMatch,
+  RitualWsTransport,
+} from '../net/wsTransport';
 import { CardDefinition, DeckList } from '../types/card';
 
 export type AppRoute = 'home' | 'lobby' | 'duel' | 'decks' | 'rulebook' | 'forge';
@@ -171,6 +177,9 @@ interface GameStoreState {
   roomCode: string;
   onlineFormat: GameFormat;
   onlineBackend: 'cloudflare' | 'peerjs';
+  roomIsPublic: boolean;
+  publicRooms: PublicRoomSummary[];
+  loadingPublicRooms: boolean;
   lobbySeats: LobbySeatInfo[];
   chatMessages: ChatEntry[];
   connectionStatus: ConnectionStatus;
@@ -201,8 +210,11 @@ interface GameStoreState {
   startCpuMatch: (playerDeckId: string, cpuDeckId: string, difficulty?: CpuDifficulty) => void;
   start2v2LocalMatch: (mode: 'hotseat' | 'solo', deckIds: [string, string, string, string]) => void;
   start2v2CpuMatch: (deckIds: [string, string, string, string], difficulty?: CpuDifficulty) => void;
-  hostOnlineRoom: (format?: GameFormat) => void;
+  hostOnlineRoom: (format?: GameFormat, isPublic?: boolean) => void;
   joinOnlineRoom: (roomCode: string) => void;
+  setRoomPublic: (isPublic: boolean) => void;
+  refreshPublicRooms: (format?: GameFormat) => Promise<void>;
+  quickMatchOnline: (format: GameFormat) => Promise<void>;
   toggleLobbySeatCpu: (seatId: PlayerId) => void;
   requestLobbySeatSwap: (targetSeatId: PlayerId) => void;
   startHostedMatch: () => void;
@@ -397,6 +409,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         onlineFormat: msg.format,
         lobbySeats: msg.seats,
         localViewerId: msg.assignedSeatId,
+        roomIsPublic: Boolean(msg.isPublic),
         remoteGuestInfo: guestSeat
           ? { name: guestSeat.name, deckCards: { _count: guestSeat.deckCount ?? 40 } }
           : null,
@@ -756,6 +769,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     roomCode: '',
     onlineFormat: '1v1',
     onlineBackend: getConfiguredWorkerUrl() ? 'cloudflare' : 'peerjs',
+    roomIsPublic: false,
+    publicRooms: [],
+    loadingPublicRooms: false,
     lobbySeats: [],
     chatMessages: [],
     connectionStatus: 'idle',
@@ -941,7 +957,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       scheduleCpuStepIfNeeded();
     },
 
-    hostOnlineRoom: (format: GameFormat = '1v1') => {
+    hostOnlineRoom: (format: GameFormat = '1v1', isPublic = false) => {
       clearCpuTimer();
       activeTransport?.dispose();
       activeTransport = null;
@@ -969,6 +985,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           mode: 'online-host',
           onlineBackend: 'cloudflare',
           onlineFormat: format,
+          roomIsPublic: isPublic,
           lobbySeats: initialSeats,
           chatMessages: [],
           cpuPlayerIds: [],
@@ -978,13 +995,20 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           localViewerId: format === '2v2' ? 'a1' : 'host',
           route: 'lobby',
         });
-        ws.connect(workerUrl, roomCode, 'host', format, {
-          type: 'HELLO',
-          playerName: get().playerName || 'Host Wizard',
-          deckCards: hostDeck.cards,
-          customCards: getCustomCardsUsedInDeck(hostDeck.cards),
-          reconnectToken: guestReconnectToken,
-        });
+        ws.connect(
+          workerUrl,
+          roomCode,
+          'host',
+          format,
+          {
+            type: 'HELLO',
+            playerName: get().playerName || 'Host Wizard',
+            deckCards: hostDeck.cards,
+            customCards: getCustomCardsUsedInDeck(hostDeck.cards),
+            reconnectToken: guestReconnectToken,
+          },
+          isPublic
+        );
         return;
       }
 
@@ -1095,6 +1119,38 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         customCards: getCustomCardsUsedInDeck(deck.cards),
         reconnectToken: guestReconnectToken,
       });
+    },
+
+    setRoomPublic: (isPublic) => {
+      set({ roomIsPublic: isPublic });
+      if (activeWsTransport && get().mode === 'online-host') {
+        activeWsTransport.send({ type: 'SET_ROOM_PUBLIC', isPublic });
+      }
+    },
+
+    refreshPublicRooms: async (format) => {
+      set({ loadingPublicRooms: true });
+      try {
+        const rooms = await fetchPublicRooms(format);
+        set({ publicRooms: rooms, loadingPublicRooms: false });
+      } catch {
+        set({ loadingPublicRooms: false });
+      }
+    },
+
+    quickMatchOnline: async (format) => {
+      try {
+        const res = await requestQuickMatch(format);
+        if (res.matched && res.roomCode) {
+          pushToast(`Quick Match found! Joining ${res.roomCode}...`);
+          get().joinOnlineRoom(res.roomCode);
+          return;
+        }
+      } catch {
+        // fall through to hosting a public room
+      }
+      pushToast(`No open ${format} rooms yet — opening a public room for challengers!`);
+      get().hostOnlineRoom(format, true);
     },
 
     toggleLobbySeatCpu: (seatId) => {

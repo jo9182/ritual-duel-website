@@ -1,6 +1,8 @@
+import { GameFormat } from '../../src/engine/state';
+import { LobbyDirectoryDO } from './lobbyDO';
 import { Env, RitualRoomDO } from './roomDO';
 
-export { RitualRoomDO };
+export { LobbyDirectoryDO, RitualRoomDO };
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -21,8 +23,35 @@ export default {
         {
           ok: true,
           service: 'ritual-duel-server',
-          features: ['1v1', '2v2-hexagram', 'team-chat', 'durable-objects-ws'],
+          features: ['1v1', '2v2-hexagram', 'team-chat', 'durable-objects-ws', 'public-lobby', 'quick-match'],
         },
+        { headers: CORS_HEADERS }
+      );
+    }
+
+    // GET /lobby/rooms(?format=1v1|2v2) -> list currently open public rooms
+    if (url.pathname === '/lobby/rooms' && request.method === 'GET') {
+      const fmtParam = url.searchParams.get('format');
+      const formatFilter: GameFormat | undefined =
+        fmtParam === '1v1' || fmtParam === '2v2' ? fmtParam : undefined;
+      const dir = env.LOBBY_DIRECTORY.getByName('global');
+      const rooms = await dir.listRooms(formatFilter);
+      return Response.json({ rooms }, { headers: CORS_HEADERS });
+    }
+
+    // POST /lobby/quickmatch { format: '1v1' | '2v2' } -> returns oldest open public room or matched: false
+    if (url.pathname === '/lobby/quickmatch' && request.method === 'POST') {
+      let format: GameFormat = '1v1';
+      try {
+        const body = (await request.json()) as { format?: string };
+        if (body.format === '2v2') format = '2v2';
+      } catch {
+        // default 1v1
+      }
+      const dir = env.LOBBY_DIRECTORY.getByName('global');
+      const match = await dir.findQuickMatch(format);
+      return Response.json(
+        match ? { matched: true, roomCode: match.roomCode, room: match } : { matched: false },
         { headers: CORS_HEADERS }
       );
     }

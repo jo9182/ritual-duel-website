@@ -7,9 +7,11 @@ import { sanitizeStateForPlayer } from '../../src/engine/sanitize';
 import { GameFormat, GameState, PlayerId, TeamId } from '../../src/engine/state';
 import { ChatEntry, LobbySeatInfo, NetMessage } from '../../src/net/protocol';
 import { CardDefinition } from '../../src/types/card';
+import { LobbyDirectoryDO } from './lobbyDO';
 
 export interface Env {
   RITUAL_ROOMS: DurableObjectNamespace<RitualRoomDO>;
+  LOBBY_DIRECTORY: DurableObjectNamespace<LobbyDirectoryDO>;
 }
 
 interface StoredPlayerDeck {
@@ -22,6 +24,7 @@ interface StoredPlayerDeck {
 interface PersistedRoom {
   roomCode: string;
   format: GameFormat;
+  isPublic: boolean;
   hostToken: string | null;
   cpuDifficulty: CpuDifficulty;
   seats: LobbySeatInfo[];
@@ -105,11 +108,12 @@ export class RitualRoomDO extends DurableObject<Env> {
     );
   }
 
-  private ensureRoom(roomCode: string, format: GameFormat): PersistedRoom {
+  private ensureRoom(roomCode: string, format: GameFormat, isPublic = false): PersistedRoom {
     if (!this.room) {
       this.room = {
         roomCode,
         format,
+        isPublic,
         hostToken: null,
         cpuDifficulty: 'tactical',
         seats: makeInitialSeats(format),
@@ -122,6 +126,26 @@ export class RitualRoomDO extends DurableObject<Env> {
       this.persistRoom();
     }
     return this.room;
+  }
+
+  private async syncDirectory(): Promise<void> {
+    if (!this.room) return;
+    const dir = this.env.LOBBY_DIRECTORY.getByName('global');
+    const filledSeats = this.room.seats.filter((s) => s.kind !== 'empty').length;
+    const maxSeats = this.room.seats.length;
+    if (!this.room.isPublic || this.room.gameState !== null || filledSeats <= 0 || filledSeats >= maxSeats) {
+      await dir.removeRoom(this.room.roomCode);
+      return;
+    }
+    const hostSeat = this.room.seats.find((s) => s.kind === 'host');
+    await dir.upsertRoom({
+      roomCode: this.room.roomCode,
+      format: this.room.format,
+      hostName: hostSeat?.name ?? 'Wizard Host',
+      filledSeats,
+      maxSeats,
+      updatedAt: Date.now(),
+    });
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -142,15 +166,16 @@ export class RitualRoomDO extends DurableObject<Env> {
     const roomCode = (url.searchParams.get('code') || 'ROOM').toUpperCase();
     const role = url.searchParams.get('role') === 'host' ? 'host' : 'guest';
     const format: GameFormat = url.searchParams.get('format') === '2v2' ? '2v2' : '1v1';
+    const isPublic = url.searchParams.get('public') === '1';
 
     if (role === 'host') {
       // Fresh host opening a brand-new room resets any old finished lobby
       if (!this.room || this.room.gameState?.phase === 'GAME_OVER') {
         this.room = null;
-        this.ensureRoom(roomCode, format);
+        this.ensureRoom(roomCode, format, isPublic);
       }
     } else if (!this.room) {
-      this.ensureRoom(roomCode, format);
+      this.ensureRoom(roomCode, format, false);
     }
 
     const pair = new WebSocketPair();
@@ -182,6 +207,7 @@ export class RitualRoomDO extends DurableObject<Env> {
         roomCode: this.room.roomCode,
         assignedSeatId: att.seatId,
         seats: this.room.seats,
+        isPublic: this.room.isPublic,
       });
     }
   }
@@ -326,6 +352,7 @@ export class RitualRoomDO extends DurableObject<Env> {
 
       // Send lobby state to everyone + replay chat history & live match state if already running
       this.broadcastLobby();
+      await this.syncDirectory();
       if (room.gameState && room.gameState.players[assignedSeatId]) {
         this.sendWs(ws, {
           type: 'STATE_SYNC',
@@ -415,6 +442,15 @@ export class RitualRoomDO extends DurableObject<Env> {
       });
       this.persistRoom();
       this.broadcastLobby();
+      await this.syncDirectory();
+      return;
+    }
+
+    if (msg.type === 'SET_ROOM_PUBLIC' && att.role === 'host' && !room.gameState) {
+      room.isPublic = Boolean(msg.isPublic);
+      this.persistRoom();
+      this.broadcastLobby();
+      await this.syncDirectory();
       return;
     }
 
@@ -465,6 +501,7 @@ export class RitualRoomDO extends DurableObject<Env> {
         players,
       });
       this.persistRoom();
+      await this.syncDirectory();
       this.broadcastGameState(true);
       await this.scheduleCpuAlarmIfNeeded();
       return;
@@ -524,22 +561,31 @@ export class RitualRoomDO extends DurableObject<Env> {
   async webSocketClose(ws: WebSocket): Promise<void> {
     if (!this.room) return;
     const att = ws.deserializeAttachment() as SocketAttachment | null;
-    // If still in lobby (match not started) and a non-host disconnects, reopen their seat
-    if (att?.seatId && att.role !== 'host' && !this.room.gameState) {
-      const seatId = att.seatId;
-      delete this.room.decksBySeat[seatId];
-      this.room.seats = this.room.seats.map((s) =>
-        s.seatId === seatId
-          ? {
-              seatId: s.seatId,
-              teamId: s.teamId,
-              kind: 'empty',
-              name: s.seatId === 'a2' ? 'Open Seat (Ally)' : `Open Seat (${s.seatId.toUpperCase()})`,
-            }
-          : s
-      );
-      this.persistRoom();
-      this.broadcastLobby();
+    if (!this.room.gameState) {
+      if (att?.role === 'host') {
+        // Host left before match started -> remove from public browser
+        this.room.isPublic = false;
+        this.persistRoom();
+        await this.syncDirectory();
+        return;
+      }
+      if (att?.seatId) {
+        const seatId = att.seatId;
+        delete this.room.decksBySeat[seatId];
+        this.room.seats = this.room.seats.map((s) =>
+          s.seatId === seatId
+            ? {
+                seatId: s.seatId,
+                teamId: s.teamId,
+                kind: 'empty',
+                name: s.seatId === 'a2' ? 'Open Seat (Ally)' : `Open Seat (${s.seatId.toUpperCase()})`,
+              }
+            : s
+        );
+        this.persistRoom();
+        this.broadcastLobby();
+        await this.syncDirectory();
+      }
     }
   }
 }

@@ -41,6 +41,7 @@ export type NetMessage =
       roomCode: string;
       assignedSeatId: PlayerId;
       seats: LobbySeatInfo[];
+      isPublic?: boolean;
     }
   | {
       type: 'REQUEST_SEAT_SWAP';
@@ -62,6 +63,10 @@ export type NetMessage =
     }
   | {
       type: 'START_MATCH';
+    }
+  | {
+      type: 'SET_ROOM_PUBLIC';
+      isPublic: boolean;
     }
   | {
       type: 'STATE_SYNC';
