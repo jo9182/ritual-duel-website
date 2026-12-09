@@ -59,7 +59,7 @@ export function getHandPlayOptions(
   if (getActivePlayerId(state) !== playerId) return blocked("It's not your turn.");
   if (state.phase !== 'LAY') return blocked('Cards can only be played during the Lay phase.');
 
-  const ritualLevel = getRitualLevel(player);
+  const ritualLevel = getRitualLevel(player, state);
   const reqLevel = getEffectiveCardLevel(state, playerId, def);
   const hasEmptyRitual = player.ritualZones.some((z) => z === null);
   const isLand = cardHasLore(def, 'Land');
@@ -77,7 +77,7 @@ export function getHandPlayOptions(
   else if (player.turnBudgets.setUsed) faceUp = NO('You already used your Set/Play for this turn.');
   else if (!hasEmptyRitual) faceUp = NO('All five Ritual Zones are full.');
   else if (ritualLevel < reqLevel) faceUp = NO(levelReason);
-  else if (!canActivateActionElement(player, def)) {
+  else if (!canActivateActionElement(player, def, state)) {
     faceUp = NO(`Action needs a face-up ${def.element} card (or one that regenerates your Summon) on your field.`);
   }
 

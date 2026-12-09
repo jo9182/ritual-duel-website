@@ -1,5 +1,25 @@
-import { GameAction, PlayerViewState } from '../engine/state';
+import { GameAction, GameFormat, PlayerId, PlayerViewState, TeamId } from '../engine/state';
 import { CardDefinition } from '../types/card';
+
+export interface LobbySeatInfo {
+  seatId: PlayerId;
+  teamId?: TeamId;
+  kind: 'host' | 'guest' | 'cpu' | 'empty';
+  name: string;
+  peerId?: string;
+  deckId?: string;
+  deckCount?: number;
+}
+
+export interface ChatEntry {
+  id: string;
+  channel: 'all' | 'team';
+  senderId: PlayerId;
+  senderName: string;
+  teamId?: TeamId;
+  text: string;
+  timestamp: number;
+}
 
 export type NetMessage =
   | {
@@ -16,7 +36,19 @@ export type NetMessage =
       roomCode: string;
     }
   | {
+      type: 'LOBBY_STATE';
+      format: GameFormat;
+      roomCode: string;
+      assignedSeatId: PlayerId;
+      seats: LobbySeatInfo[];
+    }
+  | {
+      type: 'REQUEST_SEAT_SWAP';
+      targetSeatId: PlayerId;
+    }
+  | {
       type: 'STATE_SYNC';
+      seatId: PlayerId;
       view: PlayerViewState;
       customCards?: CardDefinition[];
     }
@@ -32,6 +64,10 @@ export type NetMessage =
       type: 'MARGINALIA_PING';
       senderName: string;
       doodle: string;
+    }
+  | {
+      type: 'CHAT_MESSAGE';
+      entry: ChatEntry;
     }
   | {
       type: 'REMATCH_REQUEST';

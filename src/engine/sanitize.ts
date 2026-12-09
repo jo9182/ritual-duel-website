@@ -20,10 +20,11 @@ function maskCard(card: CardInstance): HiddenCardInstance {
 
 function sanitizeFieldSlot(
   card: CardInstance | null,
-  viewerId: PlayerId
+  viewerId: PlayerId,
+  allyVisible: boolean
 ): VisibleCardInstance | null {
   if (!card) return null;
-  if (card.ownerId === viewerId || card.faceUp || card.revealedTo.includes(viewerId)) {
+  if (allyVisible || card.ownerId === viewerId || card.faceUp || card.revealedTo.includes(viewerId)) {
     return { ...card, counters: { ...card.counters }, revealedTo: [...card.revealedTo] };
   }
   return maskCard(card);
@@ -32,24 +33,28 @@ function sanitizeFieldSlot(
 /**
  * Produces a player-specific view of the canonical GameState with hidden
  * opponent hand, deck, and unrevealed face-down Set cards masked out.
+ * In 2v2 Shared Hexagram mode, teammates can see each other's Hand and Set cards.
  */
 export function sanitizeStateForPlayer(state: GameState, viewerId: PlayerId): PlayerViewState {
   const sanitizedPlayers: Record<PlayerId, SanitizedPlayerState> = {};
+  const viewerTeamId = state.players[viewerId]?.teamId;
 
   for (const [pid, p] of Object.entries(state.players)) {
     const isSelf = pid === viewerId;
+    const isAlly = isSelf || (viewerTeamId !== undefined && p.teamId === viewerTeamId);
     sanitizedPlayers[pid] = {
       id: p.id,
       name: p.name,
+      teamId: p.teamId,
       fortitude: p.fortitude,
       deckCount: p.deck.length,
       deck: isSelf ? p.deck.map((c) => ({ ...c, counters: { ...c.counters } })) : [],
-      hand: isSelf
+      hand: isAlly
         ? p.hand.map((c) => ({ ...c, counters: { ...c.counters } }))
         : p.hand.map((c) => maskCard(c)),
-      ritualZones: p.ritualZones.map((slot) => sanitizeFieldSlot(slot, viewerId)),
-      summonZone: sanitizeFieldSlot(p.summonZone, viewerId),
-      landZone: sanitizeFieldSlot(p.landZone, viewerId),
+      ritualZones: p.ritualZones.map((slot) => sanitizeFieldSlot(slot, viewerId, isAlly)),
+      summonZone: sanitizeFieldSlot(p.summonZone, viewerId, isAlly),
+      landZone: sanitizeFieldSlot(p.landZone, viewerId, isAlly),
       cemetery: p.cemetery.map((c) => ({ ...c, counters: { ...c.counters } })),
       abyss: p.abyss.map((c) => ({ ...c, counters: { ...c.counters } })),
       turnBudgets: { ...p.turnBudgets },
@@ -74,9 +79,30 @@ export function sanitizeStateForPlayer(state: GameState, viewerId: PlayerId): Pl
         }
     : null;
 
+  const sanitizedTeams = state.teams
+    ? {
+        teamA: {
+          ...state.teams.teamA,
+          memberIds: [...state.teams.teamA.memberIds],
+          landZone: state.teams.teamA.landZone
+            ? { ...state.teams.teamA.landZone, counters: { ...state.teams.teamA.landZone.counters } }
+            : null,
+        },
+        teamB: {
+          ...state.teams.teamB,
+          memberIds: [...state.teams.teamB.memberIds],
+          landZone: state.teams.teamB.landZone
+            ? { ...state.teams.teamB.landZone, counters: { ...state.teams.teamB.landZone.counters } }
+            : null,
+        },
+      }
+    : undefined;
+
   return {
     viewerId,
     matchId: state.matchId,
+    format: state.format,
+    teams: sanitizedTeams,
     seq: state.seq,
     turnNumber: state.turnNumber,
     phase: state.phase,

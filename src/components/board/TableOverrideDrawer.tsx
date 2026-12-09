@@ -13,10 +13,14 @@ export const TableOverrideDrawer: React.FC<{
   sendPing: (doodle: string) => void;
 }> = ({ viewState, selfId, oppId, dispatch, sendPing }) => {
   const showDoodlePings = useGameStore((s) => s.settings.showDoodlePings);
+  const chatMessages = useGameStore((s) => s.chatMessages);
+  const sendChatMessage = useGameStore((s) => s.sendChatMessage);
   const [tab, setTab] = useState<'log' | 'elements' | 'override'>('log');
   const [noteText, setNoteText] = useState('');
   const [chatText, setChatText] = useState('');
+  const [chatChannel, setChatChannel] = useState<'all' | 'team'>('all');
   const [selectedMoveKey, setSelectedMoveKey] = useState<string>('');
+  const is2v2 = viewState.format === '2v2';
 
   const self = viewState.players[selfId];
   const opp = viewState.players[oppId];
@@ -26,32 +30,27 @@ export const TableOverrideDrawer: React.FC<{
     ? computeSpiritAttackBreakdown(viewState, selfId, summonCard, 'summon')
     : null;
 
-  const allFieldCards = [
-    ...(self.summonZone && !isHiddenCard(self.summonZone)
-      ? [{ ownerId: selfId, label: `You · Summon: ${CARD_BY_ID[self.summonZone.cardId]?.name}`, card: self.summonZone }]
-      : []),
-    ...self.ritualZones
-      .map((s, i) =>
-        s && !isHiddenCard(s)
-          ? { ownerId: selfId, label: `You · R${i + 1}: ${CARD_BY_ID[s.cardId]?.name}`, card: s }
-          : null
-      )
-      .filter((x): x is NonNullable<typeof x> => x !== null),
-    ...(opp?.summonZone && !isHiddenCard(opp.summonZone)
-      ? [{ ownerId: oppId, label: `Opp · Summon: ${CARD_BY_ID[opp.summonZone.cardId]?.name}`, card: opp.summonZone }]
-      : []),
-    ...(opp?.ritualZones ?? [])
-      .map((s, i) =>
-        s
-          ? {
-              ownerId: oppId,
-              label: `Opp · R${i + 1}: ${!isHiddenCard(s) ? CARD_BY_ID[s.cardId]?.name : 'Face-down Card'}`,
-              card: s,
-            }
-          : null
-      )
-      .filter((x): x is NonNullable<typeof x> => x !== null),
-  ];
+  const allFieldCards = viewState.turnOrder.flatMap((pid) => {
+    const p = viewState.players[pid];
+    if (!p) return [];
+    const prefix = pid === selfId ? 'You' : p.name;
+    return [
+      ...(p.summonZone && !isHiddenCard(p.summonZone)
+        ? [{ ownerId: pid, label: `${prefix} · Summon: ${CARD_BY_ID[p.summonZone.cardId]?.name}`, card: p.summonZone }]
+        : []),
+      ...p.ritualZones
+        .map((s, i) =>
+          s
+            ? {
+                ownerId: pid,
+                label: `${prefix} · R${i + 1}: ${!isHiddenCard(s) ? CARD_BY_ID[s.cardId]?.name : 'Face-down Card'}`,
+                card: s,
+              }
+            : null
+        )
+        .filter((x): x is NonNullable<typeof x> => x !== null),
+    ];
+  });
 
   const [selectedTargetKey, setSelectedTargetKey] = useState<string>('');
   const selectedField = allFieldCards.find((f) => `${f.ownerId}:${f.card.instanceId}` === selectedTargetKey) ?? allFieldCards[0];
@@ -86,7 +85,7 @@ export const TableOverrideDrawer: React.FC<{
   const handleSendChat = () => {
     const trimmed = chatText.trim();
     if (!trimmed) return;
-    sendPing(`💬 ${trimmed}`);
+    sendChatMessage(trimmed, is2v2 ? chatChannel : 'all');
     setChatText('');
   };
 
@@ -122,6 +121,30 @@ export const TableOverrideDrawer: React.FC<{
           )}
 
           <div className="log-list">
+            {[...chatMessages].reverse().map((m) => (
+              <div
+                key={m.id}
+                className="log-item"
+                style={{
+                  background: m.channel === 'team' ? 'rgba(26, 94, 99, 0.11)' : 'rgba(255, 250, 238, 0.85)',
+                  borderLeft: m.channel === 'team' ? '3px solid #1a5e63' : '3px solid var(--ink-sepia)',
+                  paddingLeft: 6,
+                }}
+              >
+                <span
+                  style={{
+                    fontFamily: 'var(--font-display)',
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    color: m.channel === 'team' ? '#1a5e63' : 'var(--ink-sepia)',
+                    marginRight: 5,
+                  }}
+                >
+                  {m.channel === 'team' ? '⬡ TEAM' : '💬 ALL'}
+                </span>
+                <strong>{m.senderName}:</strong> {m.text}
+              </div>
+            ))}
             {[...viewState.log].reverse().map((entry) => (
               <div key={entry.id} className={`log-item ${entry.kind}`}>
                 <span style={{ fontFamily: 'var(--font-display)', fontSize: '0.72rem', color: 'var(--ink-faded)', marginRight: 5 }}>
@@ -132,26 +155,52 @@ export const TableOverrideDrawer: React.FC<{
             ))}
           </div>
 
-          {/* Built-in Duelist Chat */}
-          <div style={{ display: 'flex', gap: 4, borderTop: '1px solid var(--ink-hairline)', paddingTop: 6 }}>
-            <input
-              className="ink-input"
-              style={{ flex: 1, minWidth: 0, fontSize: '0.84rem', padding: '0.32rem 0.5rem' }}
-              placeholder="Chat with opponent..."
-              value={chatText}
-              onChange={(e) => setChatText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleSendChat();
-              }}
-            />
-            <button
-              className="ink-btn ink-btn-primary"
-              style={{ padding: '0.3rem 0.65rem', fontSize: '0.8rem' }}
-              disabled={!chatText.trim()}
-              onClick={handleSendChat}
-            >
-              Send
-            </button>
+          {/* Built-in Duelist Chat (All Chat + Private 2v2 Team Chat) */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid var(--ink-hairline)', paddingTop: 6 }}>
+            {is2v2 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <button
+                  type="button"
+                  className={`ink-btn ${chatChannel === 'all' ? 'ink-btn-primary' : 'ink-btn-ghost'}`}
+                  style={{ padding: '1px 7px', fontSize: '0.72rem' }}
+                  onClick={() => setChatChannel('all')}
+                >
+                  🌐 All Chat
+                </button>
+                <button
+                  type="button"
+                  className={`ink-btn ${chatChannel === 'team' ? 'ink-btn-primary' : 'ink-btn-ghost'}`}
+                  style={{
+                    padding: '1px 7px',
+                    fontSize: '0.72rem',
+                    ...(chatChannel === 'team' ? { background: '#1a5e63', borderColor: '#13464a', color: '#f4fbfb' } : {}),
+                  }}
+                  onClick={() => setChatChannel('team')}
+                >
+                  ⬡ Team Only
+                </button>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 4 }}>
+              <input
+                className="ink-input"
+                style={{ flex: 1, minWidth: 0, fontSize: '0.84rem', padding: '0.32rem 0.5rem' }}
+                placeholder={is2v2 && chatChannel === 'team' ? 'Whisper to your ally...' : 'Chat with table...'}
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSendChat();
+                }}
+              />
+              <button
+                className="ink-btn ink-btn-primary"
+                style={{ padding: '0.3rem 0.65rem', fontSize: '0.8rem' }}
+                disabled={!chatText.trim()}
+                onClick={handleSendChat}
+              >
+                Send
+              </button>
+            </div>
           </div>
         </>
       )}
@@ -204,7 +253,7 @@ export const TableOverrideDrawer: React.FC<{
           {/* Fortitude Tweaks */}
           <div style={{ padding: '0.55rem', border: '1px solid var(--ink-hairline)', borderRadius: 4, background: 'rgba(255,250,238,0.6)' }}>
             <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.8rem' }}>FORTITUDE</strong>
-            {[self, opp].filter(Boolean).map((p) => (
+            {viewState.turnOrder.map((pid) => viewState.players[pid]).filter(Boolean).map((p) => (
               <div key={p.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 5 }}>
                 <span>
                   {p.name}: <strong>{p.fortitude}</strong>

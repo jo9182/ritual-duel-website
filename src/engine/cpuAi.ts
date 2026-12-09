@@ -160,7 +160,7 @@ function choosePendingEffectOption(view: PlayerViewState, cpuId: PlayerId): Game
       }
       // CALL_CARD: favor strong Spirits/Items/Firearms matching current Ritual Level
       const cpu = view.players[cpuId];
-      const rLv = getRitualLevel(cpu);
+      const rLv = getRitualLevel(cpu, view);
       const playableSoon = d.level <= rLv + 1 ? 6 : 0;
       return playableSoon + (d.attack ?? 3) + d.level * 1.8;
     };
@@ -273,7 +273,7 @@ function chooseLayPhaseAction(
   difficulty: CpuDifficulty
 ): GameAction {
   const cpu = view.players[cpuId];
-  const ritualLevel = getRitualLevel(cpu);
+  const ritualLevel = getRitualLevel(cpu, view);
   const hand = cpu.hand.filter((c): c is CardInstance => !isHiddenCard(c));
   const emptyRitualSlot = cpu.ritualZones.findIndex((s) => s === null);
   const summonCard = cpu.summonZone && !isHiddenCard(cpu.summonZone) ? cpu.summonZone : null;
@@ -311,7 +311,7 @@ function chooseLayPhaseAction(
       if (!d || d.type === 'trap' || cardHasLore(d, 'Land')) continue;
       const effLv = getEffectiveCardLevel(view, cpuId, d);
       if (effLv > ritualLevel) continue;
-      if (!canActivateActionElement(cpu, d)) continue;
+      if (!canActivateActionElement(cpu, d, view)) continue;
 
       let s = 0;
       if (cardHasLore(d, 'Action')) s += 7;

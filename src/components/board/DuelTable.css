@@ -667,3 +667,87 @@
     transform: translateY(-30px) scale(0.96);
   }
 }
+
+/* ============================================================
+   2v2 SHARED HEXAGRAM PLAYMAT (SEAL OF ORICHALCOS INSPIRED)
+   ============================================================ */
+.hexagram-team-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 6px;
+  border: 1.5px solid var(--ink-hairline);
+  background: rgba(255, 250, 238, 0.45);
+}
+
+.hexagram-team-block.hex-opp {
+  background: rgba(43, 35, 27, 0.05);
+  border-bottom: 2px dashed var(--ink-hairline);
+}
+
+.hex-hud-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.75rem;
+}
+
+.hex-player-pill {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+}
+
+.hexagram-stage {
+  position: relative;
+  width: 100%;
+  max-width: 780px;
+  height: 465px;
+  margin: 0 auto;
+  --slot-card-w: clamp(64px, 8.4vw, 88px);
+}
+
+.hexagram-stage.hex-stage-opp {
+  height: 390px;
+  --slot-card-w: clamp(54px, 7.2vw, 74px);
+}
+
+.ally-hand-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.45rem 0.65rem;
+  background: rgba(26, 94, 99, 0.06);
+  border: 1px dashed rgba(26, 94, 99, 0.42);
+  border-radius: 4px;
+}
+
+.ally-hand-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  overflow-x: auto;
+  padding: 0.25rem 0.15rem;
+}
+
+.seat-switcher-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 880px) {
+  .hexagram-stage {
+    height: clamp(290px, 60vw, 390px);
+    --slot-card-w: clamp(54px, 11vw, 76px);
+  }
+  .hexagram-stage.hex-stage-opp {
+    height: clamp(245px, 52vw, 325px);
+    --slot-card-w: clamp(46px, 9.5vw, 66px);
+  }
+}

@@ -1,6 +1,7 @@
 import { CARD_BY_ID, expandDeckToCardIds } from '../data/cardLoader';
 import { cardHasKeyword, cardHasLore, getKeywordValue } from './elements';
 import {
+  areAllies,
   canActivateActionElement,
   computeSpiritAttackBreakdown,
   getActivePlayerId,
@@ -12,6 +13,7 @@ import {
   getLegalAttackTargets,
   getOpponentIds,
   getRitualLevel,
+  getTeamMemberIds,
   hasHealingNow,
   hasSwiftstrikeNow,
   isCombatUnlocked,
@@ -23,12 +25,14 @@ import {
   CombatTargetRef,
   EffectChoiceOption,
   GameAction,
+  GameFormat,
   GamePhase,
   GameState,
   LogEntry,
   PendingEffectPrompt,
   PlayerId,
   PlayerState,
+  TeamId,
   ZoneName,
 } from './state';
 
@@ -88,14 +92,37 @@ function createCardInstance(ownerId: PlayerId, cardId: string, idx: number): Car
 
 export interface CreateMatchOptions {
   matchId: string;
-  players: { id: PlayerId; name: string; deckCards: Record<string, number> }[];
+  format?: GameFormat;
+  players: { id: PlayerId; name: string; teamId?: TeamId; deckCards: Record<string, number> }[];
   seed?: number;
   skipSetup?: boolean;
 }
 
 export function createInitialGameState(opts: CreateMatchOptions): GameState {
+  const format: GameFormat = opts.format ?? (opts.players.length === 4 ? '2v2' : '1v1');
+  const ritualSlotCount = format === '2v2' ? 3 : 5;
+  const teams =
+    format === '2v2'
+      ? {
+          teamA: {
+            id: 'teamA' as const,
+            name: 'Team A (Hexagram)',
+            memberIds: opts.players.filter((p, idx) => (p.teamId ?? (idx % 2 === 0 ? 'teamA' : 'teamB')) === 'teamA').map((p) => p.id),
+            landZone: null,
+          },
+          teamB: {
+            id: 'teamB' as const,
+            name: 'Team B (Hexagram)',
+            memberIds: opts.players.filter((p, idx) => (p.teamId ?? (idx % 2 === 0 ? 'teamA' : 'teamB')) === 'teamB').map((p) => p.id),
+            landZone: null,
+          },
+        }
+      : undefined;
+
   const state: GameState = {
     matchId: opts.matchId,
+    format,
+    teams,
     seq: 1,
     turnNumber: 1,
     phase: opts.skipSetup ? 'DRAW' : 'SETUP_CUT',
@@ -111,17 +138,20 @@ export function createInitialGameState(opts: CreateMatchOptions): GameState {
     rngSeed: opts.seed ?? Math.floor(Date.now() % 1_000_000_007),
   };
 
-  for (const p of opts.players) {
+  for (let i = 0; i < opts.players.length; i++) {
+    const p = opts.players[i];
+    const teamId: TeamId | undefined = format === '2v2' ? p.teamId ?? (i % 2 === 0 ? 'teamA' : 'teamB') : undefined;
     const cardIds = expandDeckToCardIds(p.deckCards);
     const deck = cardIds.map((cid, idx) => createCardInstance(p.id, cid, idx));
     shuffleInPlace(deck, state);
     state.players[p.id] = {
       id: p.id,
       name: p.name,
+      teamId,
       fortitude: 20,
       deck,
       hand: [],
-      ritualZones: [null, null, null, null, null],
+      ritualZones: Array.from({ length: ritualSlotCount }, () => null),
       summonZone: null,
       landZone: null,
       cemetery: [],
@@ -144,7 +174,13 @@ export function createInitialGameState(opts: CreateMatchOptions): GameState {
     for (const pid of state.turnOrder) {
       drawCards(state, pid, 5, false);
     }
-    addLog(state, 'The parchment is unrolled. Opening hands drawn — Begin Draw Phase.', 'phase');
+    addLog(
+      state,
+      format === '2v2'
+        ? 'The twin Hexagrams are unrolled! Opening hands drawn — Begin Draw Phase.'
+        : 'The parchment is unrolled. Opening hands drawn — Begin Draw Phase.',
+      'phase'
+    );
   } else {
     addLog(state, 'Decks shuffled. Each duelist must split their opponent’s deck.', 'phase');
   }
@@ -156,6 +192,27 @@ function checkWinConditions(state: GameState): void {
   if (state.phase === 'GAME_OVER' || state.phase === 'PACT_VOTE') return;
   const zeroPlayers = state.turnOrder.filter((pid) => state.players[pid].fortitude <= 0);
   if (zeroPlayers.length === 0) return;
+
+  if (state.format === '2v2' && state.teams) {
+    const teamAFell = state.teams.teamA.memberIds.some((pid) => state.players[pid].fortitude <= 0);
+    const teamBFell = state.teams.teamB.memberIds.some((pid) => state.players[pid].fortitude <= 0);
+    if (teamAFell && teamBFell) {
+      state.phase = 'PACT_VOTE';
+      for (const pid of state.turnOrder) state.players[pid].pactVote = null;
+      addLog(state, 'Both Hexagrams fell to 0 Fortitude simultaneously! Unanimous Pact Vote begins.', 'system');
+      return;
+    }
+    if (teamAFell || teamBFell) {
+      const winningTeam: TeamId = teamAFell ? 'teamB' : 'teamA';
+      const victim = state.players[zeroPlayers[0]];
+      state.winnerId = winningTeam;
+      state.winReason = `${victim.name} reached 0 Fortitude — ${state.teams[winningTeam].name} wins the Hexagram Duel!`;
+      state.phase = 'GAME_OVER';
+      addLog(state, `${state.teams[winningTeam].name} wins the 2v2 Ritual Duel!`, 'system');
+      return;
+    }
+    return;
+  }
 
   if (zeroPlayers.length === state.turnOrder.length) {
     state.phase = 'PACT_VOTE';
@@ -190,9 +247,15 @@ function drawCards(
     const top = player.deck.shift();
     if (!top) {
       if (checkDeckOut) {
-        const opp = getOpponentIds(state, playerId)[0];
-        state.winnerId = opp ?? 'DRAW_ALL_LOSE';
-        state.winReason = `${player.name} had no cards left to draw.`;
+        if (state.format === '2v2' && state.teams && player.teamId) {
+          const winningTeam: TeamId = player.teamId === 'teamA' ? 'teamB' : 'teamA';
+          state.winnerId = winningTeam;
+          state.winReason = `${player.name} decked out — ${state.teams[winningTeam].name} wins!`;
+        } else {
+          const opp = getOpponentIds(state, playerId)[0];
+          state.winnerId = opp ?? 'DRAW_ALL_LOSE';
+          state.winReason = `${player.name} had no cards left to draw.`;
+        }
         state.phase = 'GAME_OVER';
         addLog(state, `${player.name} attempted to draw from an empty deck and loses!`, 'system');
       }
@@ -495,7 +558,13 @@ function destroyFieldCard(
   // Remove from field
   if (zone === 'summon') owner.summonZone = null;
   else if (zone === 'ritual' && slotIndex !== undefined) owner.ritualZones[slotIndex] = null;
-  else if (zone === 'land') owner.landZone = null;
+  else if (zone === 'land') {
+    if (state.format === '2v2' && state.teams && owner.teamId) {
+      state.teams[owner.teamId].landZone = null;
+    } else {
+      owner.landZone = null;
+    }
+  }
 
   resetCardForGrave(card);
   owner.cemetery.push(card);
@@ -1154,7 +1223,9 @@ function resolveCombat(state: GameState): void {
       targetRef.zone === 'summon'
         ? defPlayer.summonZone
         : targetRef.zone === 'land'
-          ? defPlayer.landZone
+          ? state.format === '2v2' && state.teams && defPlayer.teamId
+            ? state.teams[defPlayer.teamId].landZone
+            : defPlayer.landZone
           : targetRef.slotIndex !== undefined
             ? defPlayer.ritualZones[targetRef.slotIndex]
             : null;
@@ -1364,7 +1435,7 @@ function runRestorationPhase(state: GameState, activeId: PlayerId): void {
       const def = CARD_BY_ID[c.cardId];
       if (!def || def.type !== 'spirit') continue;
       if (cardHasKeyword(def, 'Unhealable')) continue;
-      const hasHealing = hasHealingNow(p, def);
+      const hasHealing = hasHealingNow(p, def, state);
       if (isOwner || hasHealing) {
         const maxFort = (def.fortitude ?? 0) + (c.counters.fortMod ?? 0);
         if (c.currentFortitude < maxFort) {
@@ -1449,7 +1520,7 @@ function runEndPhase(state: GameState, activeId: PlayerId): void {
   // Support check: if Summon Zone spirit's effective level > ritual level, send it to Abyss!
   if (player.summonZone) {
     const def = CARD_BY_ID[player.summonZone.cardId];
-    const ritualLevel = getRitualLevel(player);
+    const ritualLevel = getRitualLevel(player, state);
     const reqLevel = def ? getEffectiveCardLevel(state, activeId, def) : 0;
     if (reqLevel > ritualLevel) {
       const exiled = player.summonZone;
@@ -2114,28 +2185,42 @@ export function applyGameAction(
     }
   }
 
-  // Defender Blocker / Varney / Sinister Table-Turn decision during Pending Combat
+  // Defender Blocker / Varney / Sinister Table-Turn decision during Pending Combat (teammates may also respond in 2v2!)
   if (action.type === 'BLOCK_DECISION') {
-    if (!state.pendingCombat || state.pendingCombat.awaitingBlockDecisionFrom !== actorId) {
+    if (
+      !state.pendingCombat ||
+      !state.pendingCombat.awaitingBlockDecisionFrom ||
+      !areAllies(state, state.pendingCombat.awaitingBlockDecisionFrom, actorId)
+    ) {
       return { state: prevState, error: 'Not awaiting a block decision from you.' };
     }
     if (action.sinisterTrapInstanceId && action.redirectTarget) {
-      const defPlayer = state.players[actorId];
-      const trapIdx = defPlayer.ritualZones.findIndex(
-        (s) => s !== null && s.instanceId === action.sinisterTrapInstanceId && !s.faceUp && s.cardId === 'sinister-table-turn'
-      );
-      if (trapIdx < 0) {
+      let trapOwnerId: PlayerId | null = null;
+      let trapIdx = -1;
+      for (const pid of getTeamMemberIds(state, actorId)) {
+        const p = state.players[pid];
+        const idx = p.ritualZones.findIndex(
+          (s) => s !== null && s.instanceId === action.sinisterTrapInstanceId && !s.faceUp && s.cardId === 'sinister-table-turn'
+        );
+        if (idx >= 0) {
+          trapOwnerId = pid;
+          trapIdx = idx;
+          break;
+        }
+      }
+      if (!trapOwnerId || trapIdx < 0) {
         return { state: prevState, error: 'Sinister Table-Turn is not available to activate.' };
       }
-      const trapCard = defPlayer.ritualZones[trapIdx]!;
+      const trapOwner = state.players[trapOwnerId];
+      const trapCard = trapOwner.ritualZones[trapIdx]!;
       trapCard.faceUp = true;
       state.pendingCombat.targets = [action.redirectTarget];
       addLog(
         state,
-        `🪤 TRAP ACTIVATED: ${defPlayer.name} flips Sinister Table-Turn and switches the attack target!`,
+        `🪤 TRAP ACTIVATED: ${state.players[actorId].name} flips Sinister Table-Turn and switches the attack target!`,
         'effect'
       );
-      destroyFieldCard(state, actorId, trapCard, 'ritual', trapIdx);
+      destroyFieldCard(state, trapOwnerId, trapCard, 'ritual', trapIdx);
       state.pendingCombat.awaitingBlockDecisionFrom = null;
       resolveCombat(state);
       return { state };
@@ -2247,7 +2332,7 @@ export function applyGameAction(
     case 'SET_IN_RITUAL': {
       if (state.phase !== 'LAY') return { state: prevState, error: 'You may only set cards during Lay Phase.' };
       if (player.turnBudgets.setUsed) return { state: prevState, error: 'You already used your Set action this turn.' };
-      if (action.slotIndex < 0 || action.slotIndex > 4) return { state: prevState, error: 'Invalid ritual slot.' };
+      if (action.slotIndex < 0 || action.slotIndex >= player.ritualZones.length) return { state: prevState, error: 'Invalid ritual slot.' };
       if (player.ritualZones[action.slotIndex] !== null) return { state: prevState, error: 'That ritual zone is occupied.' };
       const idx = player.hand.findIndex((c) => c.instanceId === action.handInstanceId);
       if (idx < 0) return { state: prevState, error: 'Card not found in hand.' };
@@ -2266,7 +2351,7 @@ export function applyGameAction(
     case 'PLAY_TO_RITUAL': {
       if (state.phase !== 'LAY') return { state: prevState, error: 'You may only play cards during Lay Phase.' };
       if (player.turnBudgets.setUsed) return { state: prevState, error: 'You already used your Set action this turn.' };
-      if (action.slotIndex < 0 || action.slotIndex > 4) return { state: prevState, error: 'Invalid ritual slot.' };
+      if (action.slotIndex < 0 || action.slotIndex >= player.ritualZones.length) return { state: prevState, error: 'Invalid ritual slot.' };
       if (player.ritualZones[action.slotIndex] !== null) return { state: prevState, error: 'That ritual zone is occupied.' };
       const idx = player.hand.findIndex((c) => c.instanceId === action.handInstanceId);
       if (idx < 0) return { state: prevState, error: 'Card not found in hand.' };
@@ -2280,14 +2365,14 @@ export function applyGameAction(
       const reqLevel = getEffectiveCardLevel(state, activeId, def);
       // Note: placing this card into the ritual zone counts toward ritual level once laid, or requires current ritual level?
       // Rule: "A card may only be activated/summoned if the ritual level is equal or greater than the card's level."
-      const ritualLevel = getRitualLevel(player);
+      const ritualLevel = getRitualLevel(player, state);
       if (ritualLevel < reqLevel) {
         return {
           state: prevState,
           error: `Requires Ritual Level ${reqLevel} (you have ${ritualLevel}). Set a card face-down first to build Ritual Level!`,
         };
       }
-      if (!canActivateActionElement(player, def)) {
+      if (!canActivateActionElement(player, def, state)) {
         return {
           state: prevState,
           error: `Action card requires a matching (${def.element}) or Summon-regenerating element on your field.`,
@@ -2328,7 +2413,7 @@ export function applyGameAction(
       if (!def || def.type !== 'spirit') return { state: prevState, error: 'Only Spirit cards may enter the Summon Zone.' };
 
       const reqLevel = getEffectiveCardLevel(state, activeId, def);
-      const ritualLevel = getRitualLevel(player);
+      const ritualLevel = getRitualLevel(player, state);
       if (ritualLevel < reqLevel) {
         return {
           state: prevState,
@@ -2349,7 +2434,12 @@ export function applyGameAction(
 
     case 'ACTIVATE_RITUAL_CARD': {
       if (state.phase !== 'LAY') return { state: prevState, error: 'You may only activate ritual cards during Lay Phase.' };
-      const card = player.ritualZones[action.slotIndex];
+      const targetOwnerId = action.targetOwnerId ?? activeId;
+      if (!areAllies(state, activeId, targetOwnerId)) {
+        return { state: prevState, error: 'You may only activate cards on your own Hexagram.' };
+      }
+      const targetOwner = state.players[targetOwnerId];
+      const card = targetOwner?.ritualZones[action.slotIndex];
       if (!card) return { state: prevState, error: 'No card in that ritual zone.' };
       if (card.faceUp) return { state: prevState, error: 'That card is already face-up.' };
       if (card.setOnTurn === state.turnNumber) {
@@ -2361,38 +2451,54 @@ export function applyGameAction(
       if (def.type === 'trap') return { state: prevState, error: 'Traps only trigger when destroyed or by their condition.' };
 
       const reqLevel = getEffectiveCardLevel(state, activeId, def);
-      const ritualLevel = getRitualLevel(player);
+      const ritualLevel = getRitualLevel(player, state);
       if (ritualLevel < reqLevel) {
         return {
           state: prevState,
           error: `${def.name} requires Ritual Level ${reqLevel} (current: ${ritualLevel}).`,
         };
       }
-      if (!canActivateActionElement(player, def)) {
+      if (!canActivateActionElement(player, def, state)) {
         return {
           state: prevState,
           error: `Action card requires a matching (${def.element}) or Summon-regenerating element on your field.`,
         };
       }
 
-      // Land cards move to Land Zone when activated
+      // Land cards move to Land Zone (shared Team Land Zone in 2v2!) when activated
       if (cardHasLore(def, 'Land')) {
-        if (player.landZone) {
-          const oldLand = player.landZone;
-          resetCardForGrave(oldLand);
-          player.cemetery.push(oldLand);
+        if (state.format === '2v2' && state.teams && player.teamId) {
+          const team = state.teams[player.teamId];
+          if (team.landZone) {
+            const oldLand = team.landZone;
+            resetCardForGrave(oldLand);
+            state.players[oldLand.ownerId]?.cemetery.push(oldLand);
+          }
+          targetOwner.ritualZones[action.slotIndex] = null;
+          card.faceUp = true;
+          team.landZone = card;
+        } else {
+          if (player.landZone) {
+            const oldLand = player.landZone;
+            resetCardForGrave(oldLand);
+            player.cemetery.push(oldLand);
+          }
+          targetOwner.ritualZones[action.slotIndex] = null;
+          card.faceUp = true;
+          player.landZone = card;
         }
-        player.ritualZones[action.slotIndex] = null;
-        card.faceUp = true;
-        player.landZone = card;
         addLog(state, `${player.name} activates Land ${def.name} from the Ritual Zone!`, 'action');
-        resolveOnEnterEffects(state, activeId, card);
+        resolveOnEnterEffects(state, targetOwnerId, card);
         return { state };
       }
 
       card.faceUp = true;
-      addLog(state, `${player.name} activates ${def.name} in Ritual Zone ${action.slotIndex + 1}!`, 'action');
-      resolveOnEnterEffects(state, activeId, card);
+      addLog(
+        state,
+        `${player.name} activates ${targetOwnerId !== activeId ? `${targetOwner.name}'s ` : ''}${def.name} in Ritual Zone ${action.slotIndex + 1}!`,
+        'action'
+      );
+      resolveOnEnterEffects(state, targetOwnerId, card);
 
       // Jump'em persists until End Phase; Bath of Blood stays face-up for once-per-turn activation;
       // other Action cards are destroyed after resolving.
@@ -2401,7 +2507,7 @@ export function applyGameAction(
         def.id !== 'jump-em' &&
         def.id !== 'bath-of-blood'
       ) {
-        destroyFieldCard(state, activeId, card, 'ritual', action.slotIndex);
+        destroyFieldCard(state, targetOwnerId, card, 'ritual', action.slotIndex);
       }
       return { state };
     }
@@ -2409,7 +2515,7 @@ export function applyGameAction(
     case 'SHIFT_CARD': {
       if (state.phase !== 'LAY') return { state: prevState, error: 'You may only Shift during Lay Phase.' };
       if (player.turnBudgets.shiftUsed) return { state: prevState, error: 'You already used your Shift action this turn.' };
-      if (action.ritualSlotIndex < 0 || action.ritualSlotIndex > 4) {
+      if (action.ritualSlotIndex < 0 || action.ritualSlotIndex >= player.ritualZones.length) {
         return { state: prevState, error: 'Invalid ritual slot.' };
       }
 
@@ -2473,7 +2579,7 @@ export function applyGameAction(
       if (!def || !cardHasLore(def, 'Land')) {
         return { state: prevState, error: 'Only cards with Land lore can be played to the Land Zone.' };
       }
-      const ritualLevel = getRitualLevel(player);
+      const ritualLevel = getRitualLevel(player, state);
       if (ritualLevel < def.level) {
         return {
           state: prevState,
@@ -2482,13 +2588,24 @@ export function applyGameAction(
       }
 
       player.hand.splice(idx, 1);
-      if (player.landZone) {
-        const old = player.landZone;
-        resetCardForGrave(old);
-        player.cemetery.push(old);
+      if (state.format === '2v2' && state.teams && player.teamId) {
+        const team = state.teams[player.teamId];
+        if (team.landZone) {
+          const old = team.landZone;
+          resetCardForGrave(old);
+          state.players[old.ownerId]?.cemetery.push(old);
+        }
+        card.faceUp = true;
+        team.landZone = card;
+      } else {
+        if (player.landZone) {
+          const old = player.landZone;
+          resetCardForGrave(old);
+          player.cemetery.push(old);
+        }
+        card.faceUp = true;
+        player.landZone = card;
       }
-      card.faceUp = true;
-      player.landZone = card;
       player.turnBudgets.landUsed = true;
       addLog(state, `${player.name} activates Land: ${def.name}!`, 'action');
       resolveOnEnterEffects(state, activeId, card);
@@ -2497,11 +2614,16 @@ export function applyGameAction(
 
     case 'USE_CARD_ABILITY': {
       if (state.phase !== 'LAY') return { state: prevState, error: 'Card abilities are activated during Lay Phase.' };
+      const targetOwnerId = action.targetOwnerId ?? activeId;
+      if (!areAllies(state, activeId, targetOwnerId)) {
+        return { state: prevState, error: 'You may only activate abilities on your own Hexagram.' };
+      }
+      const targetOwner = state.players[targetOwnerId];
       const card =
         action.zone === 'summon'
-          ? player.summonZone
+          ? targetOwner.summonZone
           : action.slotIndex !== undefined
-            ? player.ritualZones[action.slotIndex]
+            ? targetOwner.ritualZones[action.slotIndex]
             : null;
       if (!card || !card.faceUp) return { state: prevState, error: 'No face-up card selected.' };
       if (card.usedAbilityThisTurn) return { state: prevState, error: 'This card already used its ability this turn.' };
@@ -2877,7 +2999,7 @@ export function applyGameAction(
       const legalTargets = getLegalAttackTargets(state, activeId);
       if (action.targets.length === 0) return { state: prevState, error: 'Choose at least one target.' };
 
-      const dissValue = getEffectiveDissipation(player, attackerDef);
+      const dissValue = getEffectiveDissipation(player, attackerDef, state);
       const maxTargets =
         dissValue > 1 && action.targets.every((t) => t.zone === 'ritual')
           ? dissValue
@@ -2973,15 +3095,22 @@ function applyOverrideAction(
         }
         owner.summonZone = card;
       } else if (action.toZone === 'land') {
-        if (owner.landZone) owner.cemetery.push(owner.landZone);
-        card.faceUp = true;
-        owner.landZone = card;
+        if (state.format === '2v2' && state.teams && owner.teamId) {
+          const team = state.teams[owner.teamId];
+          if (team.landZone) state.players[team.landZone.ownerId]?.cemetery.push(team.landZone);
+          card.faceUp = true;
+          team.landZone = card;
+        } else {
+          if (owner.landZone) owner.cemetery.push(owner.landZone);
+          card.faceUp = true;
+          owner.landZone = card;
+        }
       } else if (action.toZone === 'ritual') {
         const slot =
-          action.toSlotIndex !== undefined && action.toSlotIndex >= 0 && action.toSlotIndex < 5
+          action.toSlotIndex !== undefined && action.toSlotIndex >= 0 && action.toSlotIndex < owner.ritualZones.length
             ? action.toSlotIndex
             : owner.ritualZones.findIndex((s) => s === null);
-        if (slot < 0) return { state: prevState, error: 'All 5 ritual zones are full.' };
+        if (slot < 0) return { state: prevState, error: 'All ritual zones are full.' };
         if (owner.ritualZones[slot]) owner.hand.push(owner.ritualZones[slot]!);
         if (def?.type === 'spirit' && card.currentFortitude <= 0) {
           card.currentFortitude = def.fortitude ?? 0;

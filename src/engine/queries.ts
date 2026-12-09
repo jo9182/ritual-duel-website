@@ -25,7 +25,7 @@ import {
 
 export type ReadableGameState = Pick<
   GameState | PlayerViewState,
-  'turnNumber' | 'phase' | 'turnOrder' | 'activePlayerIndex' | 'pendingCombat'
+  'turnNumber' | 'phase' | 'turnOrder' | 'activePlayerIndex' | 'pendingCombat' | 'format' | 'teams'
 > & {
   players: Record<PlayerId, PlayerState | SanitizedPlayerState>;
 };
@@ -34,13 +34,57 @@ export function getActivePlayerId(state: ReadableGameState): PlayerId {
   return state.turnOrder[state.activePlayerIndex];
 }
 
-export function getOpponentIds(state: ReadableGameState, playerId: PlayerId): PlayerId[] {
-  return state.turnOrder.filter((id) => id !== playerId);
+/** Returns true if two players are the same person or share a team in 2v2 Hexagram mode */
+export function areAllies(state: ReadableGameState, a: PlayerId, b: PlayerId): boolean {
+  if (a === b) return true;
+  const ta = state.players[a]?.teamId;
+  const tb = state.players[b]?.teamId;
+  return ta !== undefined && ta === tb;
 }
 
-/** Ritual level equals the total number of cards (face-up or face-down) in your 5 Ritual Zones */
-export function getRitualLevel(player: PlayerState | SanitizedPlayerState): number {
+/** Returns all players on `playerId`'s Hexagram (just `[playerId]` in 1v1; `[playerId, allyId]` in 2v2) */
+export function getTeamMemberIds(state: ReadableGameState, playerId: PlayerId): PlayerId[] {
+  const teamId = state.players[playerId]?.teamId;
+  if (state.format === '2v2' && teamId && state.teams?.[teamId]) {
+    return state.teams[teamId].memberIds;
+  }
+  return [playerId];
+}
+
+/** Returns all opposing players (excludes teammates in 2v2) */
+export function getOpponentIds(state: ReadableGameState, playerId: PlayerId): PlayerId[] {
+  return state.turnOrder.filter((id) => !areAllies(state, playerId, id));
+}
+
+/** Ritual level equals the total number of cards (face-up or face-down) in a player's Ritual Zones (or whole team's Hexagram if `state` is provided) */
+export function getRitualLevel(
+  player: PlayerState | SanitizedPlayerState,
+  state?: ReadableGameState
+): number {
+  if (state && state.format === '2v2') {
+    return getTeamMemberIds(state, player.id).reduce(
+      (sum, pid) => sum + (state.players[pid]?.ritualZones.filter((c) => c !== null).length ?? 0),
+      0
+    );
+  }
   return player.ritualZones.filter((c) => c !== null).length;
+}
+
+/** All Ritual Zone slots across a player's Hexagram (own 5 in 1v1, own 3 + ally's 3 = 6 in 2v2) */
+export function getTeamRitualSlots(
+  state: ReadableGameState | undefined,
+  player: PlayerState | SanitizedPlayerState
+): { ownerId: PlayerId; slotIndex: number; card: VisibleCardInstance | null }[] {
+  if (state && state.format === '2v2') {
+    const out: { ownerId: PlayerId; slotIndex: number; card: VisibleCardInstance | null }[] = [];
+    for (const pid of getTeamMemberIds(state, player.id)) {
+      const p = state.players[pid];
+      if (!p) continue;
+      p.ritualZones.forEach((card, slotIndex) => out.push({ ownerId: pid, slotIndex, card }));
+    }
+    return out;
+  }
+  return player.ritualZones.map((card, slotIndex) => ({ ownerId: player.id, slotIndex, card }));
 }
 
 /** Total Revenge counters on a player's field (Summon + Ritual zones) */
@@ -77,29 +121,50 @@ export function getEffectiveCardLevel(
   return lv;
 }
 
-/** Returns true if the player has a face-up Blackout in Summon or Ritual zone */
+/** Returns true if the player (or their Hexagram teammate in 2v2) has a face-up card with `cardId` */
 export function hasFaceUpCardId(
   player: PlayerState | SanitizedPlayerState,
-  cardId: string
+  cardId: string,
+  state?: ReadableGameState
 ): boolean {
-  if (player.summonZone && player.summonZone.faceUp && !isHiddenCard(player.summonZone)) {
-    if (player.summonZone.cardId === cardId) return true;
+  const members = state && state.format === '2v2'
+    ? getTeamMemberIds(state, player.id).map((pid) => state.players[pid]).filter(Boolean)
+    : [player];
+  for (const m of members) {
+    if (m.summonZone && m.summonZone.faceUp && !isHiddenCard(m.summonZone) && m.summonZone.cardId === cardId) {
+      return true;
+    }
+    if (m.ritualZones.some((s) => s !== null && !isHiddenCard(s) && s.faceUp && s.cardId === cardId)) {
+      return true;
+    }
   }
-  return player.ritualZones.some(
-    (s) => s !== null && !isHiddenCard(s) && s.faceUp && s.cardId === cardId
-  );
+  return false;
 }
 
 /**
  * Effective Land card applying to `playerId`:
- * - Their own face-up Land if present;
- * - Otherwise, an adjacent opponent's face-up Land (if present).
+ * - In 2v2: own team's shared Land Zone if present, otherwise opposing team's shared Land Zone.
+ * - In 1v1: own face-up Land if present, otherwise an adjacent opponent's face-up Land.
  */
 export function getEffectiveLandForPlayer(
   state: ReadableGameState,
   playerId: PlayerId
 ): { card: CardInstance; def: CardDefinition; inheritedFrom?: PlayerId } | null {
   const self = state.players[playerId];
+  if (state.format === '2v2' && state.teams && self.teamId) {
+    const ownTeam = state.teams[self.teamId];
+    if (ownTeam?.landZone && ownTeam.landZone.faceUp) {
+      const def = CARD_BY_ID[ownTeam.landZone.cardId];
+      if (def) return { card: ownTeam.landZone, def };
+    }
+    const oppTeamId = self.teamId === 'teamA' ? 'teamB' : 'teamA';
+    const oppTeam = state.teams[oppTeamId];
+    if (oppTeam?.landZone && oppTeam.landZone.faceUp) {
+      const def = CARD_BY_ID[oppTeam.landZone.cardId];
+      if (def) return { card: oppTeam.landZone, def, inheritedFrom: oppTeam.memberIds[0] };
+    }
+    return null;
+  }
   if (self.landZone && self.landZone.faceUp && !isHiddenCard(self.landZone)) {
     const def = CARD_BY_ID[self.landZone.cardId];
     if (def) return { card: self.landZone, def };
@@ -120,16 +185,17 @@ export function getEffectiveLandForPlayer(
   return null;
 }
 
-/** Checks whether a Gear[X] magic card in a player's ritual zone applies to their Summoned Spirit */
+/** Checks whether Gear[X] magic cards across the player's Hexagram apply to their Summoned Spirit */
 export function getActiveGearCards(
-  player: PlayerState | SanitizedPlayerState
+  player: PlayerState | SanitizedPlayerState,
+  state?: ReadableGameState
 ): { card: CardInstance; def: CardDefinition }[] {
   if (!player.summonZone || !player.summonZone.faceUp || isHiddenCard(player.summonZone)) return [];
   const summonDef = CARD_BY_ID[player.summonZone.cardId];
   if (!summonDef) return [];
 
   const result: { card: CardInstance; def: CardDefinition }[] = [];
-  for (const slot of player.ritualZones) {
+  for (const { card: slot } of getTeamRitualSlots(state, player)) {
     if (!slot || isHiddenCard(slot) || !slot.faceUp) continue;
     const def = CARD_BY_ID[slot.cardId];
     if (!def) continue;
@@ -162,7 +228,8 @@ const GRAPE_ELEMENT_MAP: Record<number, Element> = {
 export function getEffectiveElement(
   player: PlayerState | SanitizedPlayerState,
   card: CardInstance,
-  zone: 'summon' | 'ritual' | 'land'
+  zone: 'summon' | 'ritual' | 'land',
+  state?: ReadableGameState
 ): Element {
   const def = CARD_BY_ID[card.cardId];
   if (!def) return 'none';
@@ -175,14 +242,14 @@ export function getEffectiveElement(
     }
     return 'none';
   }
-  if (zone === 'ritual' && def.type === 'spirit' && hasFaceUpCardId(player, 'blackout')) {
+  if (zone === 'ritual' && def.type === 'spirit' && hasFaceUpCardId(player, 'blackout', state)) {
     return 'fire';
   }
   if (zone === 'summon') {
-    if (hasFaceUpCardId(player, 'face-of-fire')) {
+    if (hasFaceUpCardId(player, 'face-of-fire', state)) {
       return 'fire';
     }
-    const gears = getActiveGearCards(player);
+    const gears = getActiveGearCards(player, state);
     if (gears.length > 0) {
       const topGear = gears[gears.length - 1];
       if (topGear.def.id === 'the-grape-box' && topGear.card.counters.grapeElement) {
@@ -199,11 +266,12 @@ export function getEffectiveElement(
 /** Effective Dissipation count for a Summoned Spirit (includes Uzi Gear[Gunman] -> Dissipation 2) */
 export function getEffectiveDissipation(
   player: PlayerState | SanitizedPlayerState,
-  def: CardDefinition
+  def: CardDefinition,
+  state?: ReadableGameState
 ): number {
   const own = getKeywordValue(def, 'Dissipation');
   let maxDiss = typeof own === 'number' ? own : 1;
-  for (const gear of getActiveGearCards(player)) {
+  for (const gear of getActiveGearCards(player, state)) {
     const gDiss = getKeywordValue(gear.def, 'Dissipation');
     if (typeof gDiss === 'number' && gDiss > maxDiss) {
       maxDiss = gDiss;
@@ -215,10 +283,11 @@ export function getEffectiveDissipation(
 /** Whether a spirit has Healing right now (native Healing or Truth of the Beasts for NMB spirits) */
 export function hasHealingNow(
   player: PlayerState | SanitizedPlayerState,
-  def: CardDefinition
+  def: CardDefinition,
+  state?: ReadableGameState
 ): boolean {
   if (cardHasKeyword(def, 'Healing')) return true;
-  if (cardHasLore(def, 'NMB') && hasFaceUpCardId(player, 'truth-of-the-beasts')) return true;
+  if (cardHasLore(def, 'NMB') && hasFaceUpCardId(player, 'truth-of-the-beasts', state)) return true;
   return false;
 }
 
@@ -239,22 +308,24 @@ export function hasSwiftstrikeNow(
 
 export function isUnblockableNow(
   player: PlayerState | SanitizedPlayerState,
-  def: CardDefinition
+  def: CardDefinition,
+  state?: ReadableGameState
 ): boolean {
   if (def.id === 'the-phantom-gunman') {
-    return getActiveGearCards(player).some((g) => cardHasLore(g.def, 'Firearm'));
+    return getActiveGearCards(player, state).some((g) => cardHasLore(g.def, 'Firearm'));
   }
   return cardHasKeyword(def, 'Unblockable');
 }
 
 /**
  * Checks the updated Action card activation requirement:
- * Must have a face-up card in Ritual or Summon zone whose element equals
+ * Must have a face-up card in Ritual or Summon zone (on your Hexagram in 2v2) whose element equals
  * the Action card's element OR regenerates your Summoned Spirit's element.
  */
 export function canActivateActionElement(
   player: PlayerState | SanitizedPlayerState,
-  actionDef: CardDefinition
+  actionDef: CardDefinition,
+  state?: ReadableGameState
 ): boolean {
   if (!cardHasLore(actionDef, 'Action') && !cardHasKeyword(actionDef, 'Action')) {
     return true;
@@ -263,20 +334,28 @@ export function canActivateActionElement(
 
   const summonElem =
     player.summonZone && player.summonZone.faceUp && !isHiddenCard(player.summonZone)
-      ? getEffectiveElement(player, player.summonZone, 'summon')
+      ? getEffectiveElement(player, player.summonZone, 'summon', state)
       : 'none';
   const genOfSummon = getRegeneratorOf(summonElem);
 
-  const checkCard = (c: VisibleCardInstance | null, z: 'summon' | 'ritual') => {
+  const checkCard = (owner: PlayerState | SanitizedPlayerState, c: VisibleCardInstance | null, z: 'summon' | 'ritual') => {
     if (!c || isHiddenCard(c) || !c.faceUp) return false;
-    const el = getEffectiveElement(player, c, z);
+    const el = getEffectiveElement(owner, c, z, state);
     if (el === actionDef.element) return true;
     if (genOfSummon && el === genOfSummon) return true;
     return false;
   };
 
-  if (checkCard(player.summonZone, 'summon')) return true;
-  return player.ritualZones.some((slot) => checkCard(slot, 'ritual'));
+  const members =
+    state && state.format === '2v2'
+      ? getTeamMemberIds(state, player.id).map((pid) => state.players[pid]).filter(Boolean)
+      : [player];
+
+  for (const m of members) {
+    if (checkCard(m, m.summonZone, 'summon')) return true;
+    if (m.ritualZones.some((slot) => checkCard(m, slot, 'ritual'))) return true;
+  }
+  return false;
 }
 
 /**
@@ -304,27 +383,29 @@ export function computeSpiritAttackBreakdown(
   const player = state.players[playerId];
   const def = CARD_BY_ID[card.cardId];
   const baseAttack = def?.attack ?? 0;
-  const effectiveElement = getEffectiveElement(player, card, zone);
+  const effectiveElement = getEffectiveElement(player, card, zone, state);
   const modifiers: ModifierSource[] = [];
 
   if (!def) {
     return { baseAttack: 0, effectiveElement: 'none', modifiers: [], totalDelta: 0, finalAttack: 0 };
   }
 
-  // 1. Swarming X (while in Summon Zone, including Jump'em granting Swarming Human)
+  const teamSlots = getTeamRitualSlots(state, player);
+
+  // 1. Swarming X (while in Summon Zone, including Jump'em granting Swarming Human across shared Hexagram)
   if (zone === 'summon') {
     const swarmLores: string[] = [];
     const ownSwarm = getKeywordValue(def, 'Swarming');
     if (typeof ownSwarm === 'string') swarmLores.push(ownSwarm);
     if (
       cardHasLore(def, 'Human') &&
-      hasFaceUpCardId(player, 'jump-em') &&
+      hasFaceUpCardId(player, 'jump-em', state) &&
       !swarmLores.some((l) => l.toLowerCase() === 'human')
     ) {
       swarmLores.push('Human');
     }
     for (const swarmLore of swarmLores) {
-      for (const slot of player.ritualZones) {
+      for (const { card: slot } of teamSlots) {
         if (!slot || isHiddenCard(slot) || !slot.faceUp) continue;
         const sDef = CARD_BY_ID[slot.cardId];
         if (sDef && sDef.type === 'spirit' && cardHasLore(sDef, swarmLore)) {
@@ -339,13 +420,13 @@ export function computeSpiritAttackBreakdown(
     }
   }
 
-  // 2. Elemental Resonance from Ritual Zone (applies to Summoned Spirit)
+  // 2. Elemental Resonance from Ritual Zone (applies to Summoned Spirit across whole Hexagram)
   if (zone === 'summon') {
-    for (const slot of player.ritualZones) {
+    for (const { card: slot } of teamSlots) {
       if (!slot || isHiddenCard(slot) || !slot.faceUp) continue;
       const sDef = CARD_BY_ID[slot.cardId];
       if (!sDef) continue;
-      const slotEl = getEffectiveElement(player, slot, 'ritual');
+      const slotEl = getEffectiveElement(player, slot, 'ritual', state);
       const slotLevel = sDef.id === 'false-gift' ? def.level : sDef.level;
       const delta = elementalModifierValue(slotEl, slotLevel, effectiveElement);
       if (delta !== 0) {
@@ -358,7 +439,7 @@ export function computeSpiritAttackBreakdown(
       }
     }
 
-    // 3. Land Zone elemental modifier (own Land or adjacent opponent's Land)
+    // 3. Land Zone elemental modifier (own Land or team shared Land or opposing Land)
     const land = getEffectiveLandForPlayer(state, playerId);
     if (land) {
       const delta = elementalModifierValue(land.def.element, land.def.level, effectiveElement);
@@ -374,7 +455,7 @@ export function computeSpiritAttackBreakdown(
 
     // 4. Jinn Adviser passive ("As long as this card is face up in the ritual zone, your Summoned Spirit gains +2 attack.")
     let advisers = 0;
-    for (const slot of player.ritualZones) {
+    for (const { card: slot } of teamSlots) {
       if (slot && !isHiddenCard(slot) && slot.faceUp && slot.cardId === 'jinn-adviser') {
         advisers += 1;
       }
@@ -388,8 +469,8 @@ export function computeSpiritAttackBreakdown(
       });
     }
 
-    // 5. Active Gear[X] passive bonus (Pole Cannon & Silver Six-Shooter +2 ATK)
-    for (const gear of getActiveGearCards(player)) {
+    // 5. Active Gear[X] passive bonus across shared Hexagram (Pole Cannon & Silver Six-Shooter +2 ATK)
+    for (const gear of getActiveGearCards(player, state)) {
       if (gear.def.id === 'pole-cannon' || gear.def.id === 'supplement-silver-six-shooter') {
         modifiers.push({
           label: `${gear.def.name} (Gear)`,
@@ -522,14 +603,15 @@ export function getLegalAttackTargets(
 
   const allTargets: CombatTargetRef[] = [];
   const revengeTargets: CombatTargetRef[] = [];
+  const enemyIds = getOpponentIds(state, attackerPlayerId);
 
-  for (const oppId of getOpponentIds(state, attackerPlayerId)) {
+  // Protective Candle: in 2v2 protects the ENTIRE opposing Hexagram (in 1v1 protects that opponent)
+  const hexCandleTargets: CombatTargetRef[] = [];
+  for (const oppId of enemyIds) {
     const opp = state.players[oppId];
-    // Protective Candle: opponent may only target face-up Protective Candle(s) for attacks
-    const candleTargets: CombatTargetRef[] = [];
     opp.ritualZones.forEach((slot, idx) => {
       if (slot && !isHiddenCard(slot) && slot.faceUp && slot.cardId === 'protective-candle') {
-        candleTargets.push({
+        hexCandleTargets.push({
           playerId: oppId,
           zone: 'ritual',
           slotIndex: idx,
@@ -537,11 +619,13 @@ export function getLegalAttackTargets(
         });
       }
     });
-    if (candleTargets.length > 0) {
-      allTargets.push(...candleTargets);
-      continue;
-    }
+  }
+  if (hexCandleTargets.length > 0) {
+    return hexCandleTargets;
+  }
 
+  for (const oppId of enemyIds) {
+    const opp = state.players[oppId];
     if (opp.summonZone) {
       const ref: CombatTargetRef = {
         playerId: oppId,
@@ -572,13 +656,26 @@ export function getLegalAttackTargets(
     }
   }
 
+  // In 2v2, Landbreaker can also target the opposing team's shared Land Zone
+  if (canHitLand && state.format === '2v2' && state.teams && player.teamId) {
+    const oppTeamId = player.teamId === 'teamA' ? 'teamB' : 'teamA';
+    const oppTeam = state.teams[oppTeamId];
+    if (oppTeam?.landZone) {
+      allTargets.push({
+        playerId: oppTeam.landZone.ownerId,
+        zone: 'land',
+        instanceId: oppTeam.landZone.instanceId,
+      });
+    }
+  }
+
   if (hasVendetta && revengeTargets.length > 0) {
     return revengeTargets;
   }
   return allTargets;
 }
 
-/** Returns potential blockers / Varney redirectors for a defender against a declared attack */
+/** Returns potential blockers / Varney redirectors across the defending team's Hexagram */
 export function getAvailableBlockers(
   state: ReadableGameState,
   attackerPlayerId: PlayerId,
@@ -588,35 +685,45 @@ export function getAvailableBlockers(
   if (!attackerPlayer.summonZone || isHiddenCard(attackerPlayer.summonZone)) return [];
   const attackerDef = CARD_BY_ID[attackerPlayer.summonZone.cardId];
   if (!attackerDef) return [];
-  if (isUnblockableNow(attackerPlayer, attackerDef)) return [];
+  if (isUnblockableNow(attackerPlayer, attackerDef, state)) return [];
 
   const blockers: CardInstance[] = [];
-  const defenderIds = new Set(targets.map((t) => t.playerId));
-  for (const defId of defenderIds) {
+  const seen = new Set<string>();
+  const targetedIds = new Set(targets.map((t) => t.instanceId));
+  const defendingTeamMembers = new Set<PlayerId>();
+  for (const t of targets) {
+    for (const m of getTeamMemberIds(state, t.playerId)) defendingTeamMembers.add(m);
+  }
+  const attackingRitual = targets.some((t) => t.zone === 'ritual');
+
+  for (const defId of defendingTeamMembers) {
     const defPlayer = state.players[defId];
+    if (!defPlayer) continue;
     // 1. Standard Blocker in Summon Zone (when Ritual Zone is targeted)
-    const attackingRitual = targets.some((t) => t.playerId === defId && t.zone === 'ritual');
     if (
       attackingRitual &&
       defPlayer.summonZone &&
       !isHiddenCard(defPlayer.summonZone) &&
-      defPlayer.summonZone.faceUp
+      defPlayer.summonZone.faceUp &&
+      !targetedIds.has(defPlayer.summonZone.instanceId)
     ) {
       const sDef = CARD_BY_ID[defPlayer.summonZone.cardId];
-      if (sDef && cardHasKeyword(sDef, 'Blocker')) {
+      if (sDef && cardHasKeyword(sDef, 'Blocker') && !seen.has(defPlayer.summonZone.instanceId)) {
+        seen.add(defPlayer.summonZone.instanceId);
         blockers.push(defPlayer.summonZone);
       }
     }
-    // 2. Varney the Vampire anywhere face-up on defender's field (if not already targeted)
-    const targetedIds = new Set(targets.map((t) => t.instanceId));
+    // 2. Varney the Vampire anywhere face-up on defending Hexagram
     for (const slot of defPlayer.ritualZones) {
       if (
         slot &&
         !isHiddenCard(slot) &&
         slot.faceUp &&
         slot.cardId === 'varney-the-vampire' &&
-        !targetedIds.has(slot.instanceId)
+        !targetedIds.has(slot.instanceId) &&
+        !seen.has(slot.instanceId)
       ) {
+        seen.add(slot.instanceId);
         blockers.push(slot);
       }
     }
@@ -624,15 +731,19 @@ export function getAvailableBlockers(
   return blockers;
 }
 
-/** Returns face-down Sinister Table-Turn traps that the defender can activate in response to a declared attack */
+/** Returns face-down Sinister Table-Turn traps across the defending team's Hexagram */
 export function getAvailableAttackTraps(
   state: ReadableGameState,
   targets: CombatTargetRef[]
 ): { playerId: PlayerId; slotIndex: number; card: CardInstance }[] {
   const result: { playerId: PlayerId; slotIndex: number; card: CardInstance }[] = [];
-  const defenderIds = new Set(targets.map((t) => t.playerId));
-  for (const defId of defenderIds) {
+  const defendingTeamMembers = new Set<PlayerId>();
+  for (const t of targets) {
+    for (const m of getTeamMemberIds(state, t.playerId)) defendingTeamMembers.add(m);
+  }
+  for (const defId of defendingTeamMembers) {
     const defPlayer = state.players[defId];
+    if (!defPlayer) continue;
     defPlayer.ritualZones.forEach((slot, idx) => {
       if (
         slot &&

@@ -10,14 +10,15 @@ import { PRESET_DECKS } from '../data/presetDecks';
 import { chooseNextCpuAction, CpuDifficulty } from '../engine/cpuAi';
 import { applyGameAction, createInitialGameState } from '../engine/reducer';
 import { sanitizeStateForPlayer } from '../engine/sanitize';
-import { GameAction, GameState, PlayerId, PlayerViewState } from '../engine/state';
+import { GameAction, GameFormat, GameState, PlayerId, PlayerViewState, TeamId } from '../engine/state';
 import { ConnectionStatus, RitualPeerTransport } from '../net/peerTransport';
-import { generateRoomCode, NetMessage } from '../net/protocol';
+import { ChatEntry, generateRoomCode, LobbySeatInfo, NetMessage } from '../net/protocol';
 import { CardDefinition, DeckList } from '../types/card';
 
 export type AppRoute = 'home' | 'lobby' | 'duel' | 'decks' | 'rulebook' | 'forge';
 export type SessionMode = 'none' | 'hotseat' | 'solo' | 'cpu' | 'online-host' | 'online-guest';
 export type CardVisualStyle = 'grimoire' | 'classic';
+export type HexagramStyle = 'orichalcos' | 'parchment';
 
 const STORAGE_DECKS_KEY = 'ritual-duel-decks-v1';
 const STORAGE_NAME_KEY = 'ritual-duel-player-name-v1';
@@ -30,6 +31,7 @@ export interface UserSettings {
   enableCardTilt: boolean;
   enablePrismGlaze: boolean;
   enableSfx: boolean;
+  hexagramStyle: HexagramStyle;
 }
 
 const DEFAULT_SETTINGS: UserSettings = {
@@ -38,6 +40,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   enableCardTilt: true,
   enablePrismGlaze: true,
   enableSfx: true,
+  hexagramStyle: 'orichalcos',
 };
 
 function loadSavedSettings(): UserSettings {
@@ -90,6 +93,19 @@ let activeTransport: RitualPeerTransport | null = null;
 let hostCanonicalState: GameState | null = null;
 let guestReconnectToken = `tok-${Math.random().toString(36).slice(2, 10)}`;
 let cpuTimerId: ReturnType<typeof setTimeout> | null = null;
+const remotePeerDecks = new Map<
+  string,
+  { name: string; deckCards: Record<string, number>; reconnectToken: string; customCards?: CardDefinition[] }
+>();
+
+function makeInitial2v2Seats(hostName: string, hostDeckCount: number): LobbySeatInfo[] {
+  return [
+    { seatId: 'a1', teamId: 'teamA', kind: 'host', name: hostName, deckCount: hostDeckCount },
+    { seatId: 'a2', teamId: 'teamA', kind: 'empty', name: 'Open Seat (Ally)' },
+    { seatId: 'b1', teamId: 'teamB', kind: 'empty', name: 'Open Seat (Rival 1)' },
+    { seatId: 'b2', teamId: 'teamB', kind: 'empty', name: 'Open Seat (Rival 2)' },
+  ];
+}
 
 function clearCpuTimer(): void {
   if (cpuTimerId !== null) {
@@ -137,8 +153,12 @@ interface GameStoreState {
   mode: SessionMode;
   cpuDifficulty: CpuDifficulty;
   cpuThinking: boolean;
+  cpuPlayerIds: PlayerId[];
   setCpuDifficulty: (d: CpuDifficulty) => void;
   roomCode: string;
+  onlineFormat: GameFormat;
+  lobbySeats: LobbySeatInfo[];
+  chatMessages: ChatEntry[];
   connectionStatus: ConnectionStatus;
   connectionDetail: string;
   remoteGuestInfo: { name: string; deckCards: Record<string, number> } | null;
@@ -165,11 +185,16 @@ interface GameStoreState {
   // Session actions
   startLocalMatch: (mode: 'hotseat' | 'solo', p1DeckId: string, p2DeckId: string, p1Name?: string, p2Name?: string) => void;
   startCpuMatch: (playerDeckId: string, cpuDeckId: string, difficulty?: CpuDifficulty) => void;
-  hostOnlineRoom: () => void;
+  start2v2LocalMatch: (mode: 'hotseat' | 'solo', deckIds: [string, string, string, string]) => void;
+  start2v2CpuMatch: (deckIds: [string, string, string, string], difficulty?: CpuDifficulty) => void;
+  hostOnlineRoom: (format?: GameFormat) => void;
   joinOnlineRoom: (roomCode: string) => void;
+  toggleLobbySeatCpu: (seatId: PlayerId) => void;
+  requestLobbySeatSwap: (targetSeatId: PlayerId) => void;
   startHostedMatch: () => void;
   dispatchGameAction: (action: GameAction, actorOverride?: PlayerId) => void;
   sendMarginaliaPing: (doodle: string) => void;
+  sendChatMessage: (text: string, channel?: 'all' | 'team') => void;
   requestRematch: (swapDecks?: boolean) => void;
   leaveMatch: () => void;
 }
@@ -198,42 +223,60 @@ export const useGameStore = create<GameStoreState>((set, get) => {
   const scheduleCpuStepIfNeeded = () => {
     clearCpuTimer();
     const s = get();
-    if (s.mode !== 'cpu' || !hostCanonicalState) {
-      if (s.cpuThinking) set({ cpuThinking: false });
-      return;
-    }
-    const cpuView = sanitizeStateForPlayer(hostCanonicalState, 'cpu');
-    const nextAction = chooseNextCpuAction(cpuView, s.cpuDifficulty);
-    if (!nextAction) {
+    if (
+      (s.mode !== 'cpu' && s.mode !== 'online-host') ||
+      !hostCanonicalState ||
+      s.cpuPlayerIds.length === 0
+    ) {
       if (s.cpuThinking) set({ cpuThinking: false });
       return;
     }
 
+    // Find whichever CPU seat currently has a legal action (works for both 1v1 and 2v2!)
+    let chosenCpuId: PlayerId | null = null;
+    let nextAction: GameAction | null = null;
+    for (const cid of s.cpuPlayerIds) {
+      if (!hostCanonicalState.players[cid]) continue;
+      const cpuView = sanitizeStateForPlayer(hostCanonicalState, cid);
+      const act = chooseNextCpuAction(cpuView, s.cpuDifficulty);
+      if (act) {
+        chosenCpuId = cid;
+        nextAction = act;
+        break;
+      }
+    }
+
+    if (!chosenCpuId || !nextAction) {
+      if (s.cpuThinking) set({ cpuThinking: false });
+      return;
+    }
+
+    const actingCpuId = chosenCpuId;
     set({ cpuThinking: true });
     const delayMs =
       nextAction.type === 'CUT_DECK' || nextAction.type === 'ROLL_INITIATIVE'
-        ? 550
+        ? 450
         : nextAction.type === 'DECLARE_ATTACK'
           ? 850
-          : 680;
+          : 640;
 
     cpuTimerId = setTimeout(() => {
       cpuTimerId = null;
       const cur = get();
-      if (cur.mode !== 'cpu' || !hostCanonicalState) {
+      if ((cur.mode !== 'cpu' && cur.mode !== 'online-host') || !hostCanonicalState) {
         set({ cpuThinking: false });
         return;
       }
-      const freshView = sanitizeStateForPlayer(hostCanonicalState, 'cpu');
+      const freshView = sanitizeStateForPlayer(hostCanonicalState, actingCpuId);
       const actionNow = chooseNextCpuAction(freshView, cur.cpuDifficulty);
       if (!actionNow) {
-        set({ cpuThinking: false });
+        scheduleCpuStepIfNeeded();
         return;
       }
-      const res = applyGameAction(hostCanonicalState, 'cpu', actionNow);
+      const res = applyGameAction(hostCanonicalState, actingCpuId, actionNow);
       if (res.error) {
         // Fallback: advance phase if an edge-case action failed so CPU never stalls
-        const fallback = applyGameAction(hostCanonicalState, 'cpu', { type: 'ADVANCE_PHASE' });
+        const fallback = applyGameAction(hostCanonicalState, actingCpuId, { type: 'ADVANCE_PHASE' });
         if (!fallback.error) {
           syncHostViews(fallback.state);
         } else {
@@ -245,21 +288,85 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     }, delayMs);
   };
 
+  const broadcastLobbySeats = (seats: LobbySeatInfo[]) => {
+    const s = get();
+    set({ lobbySeats: seats });
+    for (const seat of seats) {
+      if (seat.kind === 'guest' && seat.peerId) {
+        activeTransport?.sendTo(seat.peerId, {
+          type: 'LOBBY_STATE',
+          format: s.onlineFormat,
+          roomCode: s.roomCode,
+          assignedSeatId: seat.seatId,
+          seats,
+        });
+      }
+    }
+  };
+
+  const appendChatLocal = (entry: ChatEntry) => {
+    set((s) => {
+      if (s.chatMessages.some((m) => m.id === entry.id)) return s;
+      return { chatMessages: [...s.chatMessages.slice(-79), entry] };
+    });
+  };
+
+  const routeHostChat = (entry: ChatEntry) => {
+    const s = get();
+    const hostSeatId = s.onlineFormat === '2v2' ? 'a1' : 'host';
+    const hostTeamId: TeamId | undefined =
+      hostCanonicalState?.players[hostSeatId]?.teamId ??
+      s.lobbySeats.find((st) => st.seatId === hostSeatId)?.teamId;
+
+    if (entry.channel === 'all' || (entry.teamId && entry.teamId === hostTeamId)) {
+      appendChatLocal(entry);
+    }
+    if (s.onlineFormat === '2v2') {
+      for (const seat of s.lobbySeats) {
+        if (seat.kind !== 'guest' || !seat.peerId) continue;
+        if (entry.channel === 'all' || (entry.teamId && seat.teamId === entry.teamId)) {
+          activeTransport?.sendTo(seat.peerId, { type: 'CHAT_MESSAGE', entry });
+        }
+      }
+    } else {
+      activeTransport?.broadcast({ type: 'CHAT_MESSAGE', entry });
+    }
+  };
+
   const syncHostViews = (canonical: GameState, includeCustomCards = false) => {
     hostCanonicalState = canonical;
     const mode = get().mode;
     if (mode === 'online-host') {
-      const hostView = sanitizeStateForPlayer(canonical, 'host');
-      const guestView = sanitizeStateForPlayer(canonical, 'guest');
-      set({ viewState: hostView, localViewerId: 'host' });
       const hostDeck = get().decks.find((d) => d.id === get().selectedDeckId) ?? get().decks[0];
-      activeTransport?.send({
-        type: 'STATE_SYNC',
-        view: guestView,
-        ...(includeCustomCards ? { customCards: getCustomCardsUsedInDeck(hostDeck.cards) } : {}),
-      });
+      const hostCustom = includeCustomCards ? getCustomCardsUsedInDeck(hostDeck.cards) : undefined;
+      if (canonical.format === '2v2') {
+        const hostView = sanitizeStateForPlayer(canonical, 'a1');
+        set({ viewState: hostView, localViewerId: 'a1' });
+        for (const seat of get().lobbySeats) {
+          if (seat.kind === 'guest' && seat.peerId) {
+            activeTransport?.sendTo(seat.peerId, {
+              type: 'STATE_SYNC',
+              seatId: seat.seatId,
+              view: sanitizeStateForPlayer(canonical, seat.seatId),
+              ...(hostCustom ? { customCards: hostCustom } : {}),
+            });
+          }
+        }
+        scheduleCpuStepIfNeeded();
+      } else {
+        const hostView = sanitizeStateForPlayer(canonical, 'host');
+        const guestView = sanitizeStateForPlayer(canonical, 'guest');
+        set({ viewState: hostView, localViewerId: 'host' });
+        activeTransport?.broadcast({
+          type: 'STATE_SYNC',
+          seatId: 'guest',
+          view: guestView,
+          ...(hostCustom ? { customCards: hostCustom } : {}),
+        });
+      }
     } else if (mode === 'cpu') {
-      set({ viewState: sanitizeStateForPlayer(canonical, 'p1'), localViewerId: 'p1' });
+      const humanId = canonical.format === '2v2' ? 'a1' : 'p1';
+      set({ viewState: sanitizeStateForPlayer(canonical, humanId), localViewerId: humanId });
       scheduleCpuStepIfNeeded();
     } else {
       const viewer = get().localViewerId;
@@ -267,28 +374,75 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     }
   };
 
-  const handleNetMessage = (msg: NetMessage) => {
+  const handleNetMessage = (msg: NetMessage, fromPeerId: string) => {
     const state = get();
     if (msg.type === 'HELLO' && state.mode === 'online-host') {
       if (msg.customCards && msg.customCards.length > 0) {
         registerRemotePeerCards(msg.customCards);
       }
+      remotePeerDecks.set(fromPeerId, {
+        name: msg.playerName,
+        deckCards: msg.deckCards,
+        reconnectToken: msg.reconnectToken,
+        customCards: msg.customCards,
+      });
+
+      if (state.onlineFormat === '2v2') {
+        const deckCount = Object.values(msg.deckCards).reduce((a, b) => a + b, 0);
+        const seats = state.lobbySeats.map((st) => ({ ...st }));
+        // Reconnect by peerId or reconnectToken, otherwise claim first open seat (preferring a2 for co-op)
+        let targetIdx = seats.findIndex(
+          (st) => st.peerId === fromPeerId || (st.kind === 'guest' && st.name === msg.playerName && !activeTransport?.getOpenPeerIds().includes(st.peerId ?? ''))
+        );
+        if (targetIdx < 0) {
+          targetIdx = seats.findIndex((st) => st.kind === 'empty');
+        }
+        if (targetIdx < 0) {
+          activeTransport?.sendTo(fromPeerId, {
+            type: 'ACTION_ERROR',
+            message: 'This 2v2 room is full (all 4 seats taken).',
+          });
+          return;
+        }
+        const assignedSeat = seats[targetIdx];
+        seats[targetIdx] = {
+          ...assignedSeat,
+          kind: 'guest',
+          name: msg.playerName,
+          peerId: fromPeerId,
+          deckCount,
+        };
+        pushToast(`${msg.playerName} joined ${assignedSeat.teamId === 'teamA' ? 'Team A' : 'Team B'}!`);
+        broadcastLobbySeats(seats);
+
+        if (hostCanonicalState) {
+          const hostDeck = state.decks.find((d) => d.id === state.selectedDeckId) ?? state.decks[0];
+          activeTransport?.sendTo(fromPeerId, {
+            type: 'STATE_SYNC',
+            seatId: assignedSeat.seatId,
+            view: sanitizeStateForPlayer(hostCanonicalState, assignedSeat.seatId),
+            customCards: getCustomCardsUsedInDeck(hostDeck.cards),
+          });
+        }
+        return;
+      }
+
       set({
         remoteGuestInfo: { name: msg.playerName, deckCards: msg.deckCards },
         connectionDetail: `${msg.playerName} joined the circle!`,
       });
       pushToast(`${msg.playerName} pulled up a mossy stump and joined!`);
-      activeTransport?.send({
+      activeTransport?.sendTo(fromPeerId, {
         type: 'LOBBY_READY',
         hostName: state.playerName,
         guestName: msg.playerName,
         roomCode: state.roomCode,
       });
-      // If match already running (reconnect!), immediately re-sync state!
       if (hostCanonicalState) {
         const hostDeck = state.decks.find((d) => d.id === state.selectedDeckId) ?? state.decks[0];
-        activeTransport?.send({
+        activeTransport?.sendTo(fromPeerId, {
           type: 'STATE_SYNC',
+          seatId: 'guest',
           view: sanitizeStateForPlayer(hostCanonicalState, 'guest'),
           customCards: getCustomCardsUsedInDeck(hostDeck.cards),
         });
@@ -298,8 +452,43 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     if (msg.type === 'LOBBY_READY' && state.mode === 'online-guest') {
       set({
+        onlineFormat: '1v1',
+        localViewerId: 'guest',
         connectionDetail: `Connected to ${msg.hostName}'s circle (${msg.roomCode}). Waiting for host to deal...`,
       });
+      return;
+    }
+
+    if (msg.type === 'LOBBY_STATE' && state.mode === 'online-guest') {
+      set({
+        onlineFormat: msg.format,
+        lobbySeats: msg.seats,
+        localViewerId: msg.assignedSeatId,
+        connectionDetail: `Seated in ${msg.roomCode} (${msg.assignedSeatId.toUpperCase()}). Waiting for host to deal...`,
+      });
+      return;
+    }
+
+    if (msg.type === 'REQUEST_SEAT_SWAP' && state.mode === 'online-host' && state.onlineFormat === '2v2') {
+      const seats = state.lobbySeats.map((st) => ({ ...st }));
+      const fromIdx = seats.findIndex((st) => st.peerId === fromPeerId);
+      const toIdx = seats.findIndex((st) => st.seatId === msg.targetSeatId && st.kind === 'empty');
+      if (fromIdx < 0 || toIdx < 0) return;
+      const mover = seats[fromIdx];
+      seats[toIdx] = {
+        ...seats[toIdx],
+        kind: 'guest',
+        name: mover.name,
+        peerId: mover.peerId,
+        deckCount: mover.deckCount,
+      };
+      seats[fromIdx] = {
+        seatId: mover.seatId,
+        teamId: mover.teamId,
+        kind: 'empty',
+        name: mover.seatId === 'a2' ? 'Open Seat (Ally)' : `Open Seat (${mover.seatId.toUpperCase()})`,
+      };
+      broadcastLobbySeats(seats);
       return;
     }
 
@@ -309,7 +498,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
       set({
         viewState: msg.view,
-        localViewerId: 'guest',
+        localViewerId: msg.seatId ?? 'guest',
         route: 'duel',
       });
       return;
@@ -317,9 +506,17 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     if (msg.type === 'GAME_INTENT' && state.mode === 'online-host') {
       if (!hostCanonicalState) return;
-      const result = applyGameAction(hostCanonicalState, 'guest', msg.action);
+      const senderSeatId =
+        state.onlineFormat === '2v2'
+          ? state.lobbySeats.find((st) => st.peerId === fromPeerId)?.seatId ?? null
+          : 'guest';
+      if (!senderSeatId) {
+        activeTransport?.sendTo(fromPeerId, { type: 'ACTION_ERROR', message: 'Unrecognized seat.' });
+        return;
+      }
+      const result = applyGameAction(hostCanonicalState, senderSeatId, msg.action);
       if (result.error) {
-        activeTransport?.send({ type: 'ACTION_ERROR', message: result.error });
+        activeTransport?.sendTo(fromPeerId, { type: 'ACTION_ERROR', message: result.error });
       } else {
         syncHostViews(result.state);
       }
@@ -333,6 +530,29 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     if (msg.type === 'MARGINALIA_PING') {
       pushToast(`${msg.senderName} scribbled: ${msg.doodle}`, 'doodle');
+      if (state.mode === 'online-host') {
+        activeTransport?.broadcast(msg, fromPeerId);
+      }
+      return;
+    }
+
+    if (msg.type === 'CHAT_MESSAGE') {
+      if (state.mode === 'online-host') {
+        const senderSeat =
+          state.onlineFormat === '2v2'
+            ? state.lobbySeats.find((st) => st.peerId === fromPeerId)
+            : { seatId: 'guest', name: state.remoteGuestInfo?.name ?? msg.entry.senderName, teamId: undefined };
+        if (!senderSeat) return;
+        const verifiedEntry: ChatEntry = {
+          ...msg.entry,
+          senderId: senderSeat.seatId,
+          senderName: senderSeat.name,
+          teamId: senderSeat.teamId,
+        };
+        routeHostChat(verifiedEntry);
+      } else {
+        appendChatLocal(msg.entry);
+      }
       return;
     }
 
@@ -445,8 +665,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     mode: 'none',
     cpuDifficulty: 'tactical',
     cpuThinking: false,
+    cpuPlayerIds: [],
     setCpuDifficulty: (cpuDifficulty) => set({ cpuDifficulty }),
     roomCode: '',
+    onlineFormat: '1v1',
+    lobbySeats: [],
+    chatMessages: [],
     connectionStatus: 'idle',
     connectionDetail: '',
     remoteGuestInfo: null,
@@ -482,6 +706,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
       const canonical = createInitialGameState({
         matchId: `local-${Date.now()}`,
+        format: '1v1',
+        // Sandbox (solo) skips setup cut/roll so you never get stuck waiting on an opponent!
+        skipSetup: mode === 'solo',
         players: [
           { id: 'p1', name: p1Name || get().playerName || 'Wizard I', deckCards: d1.cards },
           {
@@ -495,6 +722,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set({
         mode,
         cpuThinking: false,
+        cpuPlayerIds: [],
         lastMatchDecks: { p1DeckId: d1.id, p2DeckId: d2.id },
         rematchRequestedBy: null,
         localViewerId: 'p1',
@@ -519,6 +747,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
       const canonical = createInitialGameState({
         matchId: `cpu-${Date.now()}`,
+        format: '1v1',
         players: [
           { id: 'p1', name: get().playerName || 'Wandering Hermit', deckCards: d1.cards },
           { id: 'cpu', name: cpuName, deckCards: d2.cards },
@@ -529,6 +758,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         mode: 'cpu',
         cpuDifficulty: diff,
         cpuThinking: false,
+        cpuPlayerIds: ['cpu'],
         lastMatchDecks: { p1DeckId: d1.id, p2DeckId: d2.id },
         rematchRequestedBy: null,
         localViewerId: 'p1',
@@ -540,25 +770,138 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       scheduleCpuStepIfNeeded();
     },
 
-    hostOnlineRoom: () => {
+    start2v2LocalMatch: (mode, deckIds) => {
+      clearCpuTimer();
+      activeTransport?.dispose();
+      activeTransport = null;
+      const decks = get().decks;
+      const resolve = (id: string, fallbackIdx: number) =>
+        decks.find((d) => d.id === id) ?? decks[fallbackIdx % decks.length] ?? decks[0];
+      const [dA1, dB1, dA2, dB2] = [
+        resolve(deckIds[0], 0),
+        resolve(deckIds[1], 1),
+        resolve(deckIds[2], 2),
+        resolve(deckIds[3], 0),
+      ];
+
+      const canonical = createInitialGameState({
+        matchId: `local-2v2-${Date.now()}`,
+        format: '2v2',
+        skipSetup: mode === 'solo',
+        players: [
+          { id: 'a1', name: get().playerName || 'Team A · Wizard 1', teamId: 'teamA', deckCards: dA1.cards },
+          { id: 'b1', name: 'Team B · Wizard 1', teamId: 'teamB', deckCards: dB1.cards },
+          { id: 'a2', name: 'Team A · Wizard 2', teamId: 'teamA', deckCards: dA2.cards },
+          { id: 'b2', name: 'Team B · Wizard 2', teamId: 'teamB', deckCards: dB2.cards },
+        ],
+      });
+      hostCanonicalState = canonical;
+      set({
+        mode,
+        cpuThinking: false,
+        cpuPlayerIds: [],
+        lastMatchDecks: { p1DeckId: dA1.id, p2DeckId: dB1.id },
+        rematchRequestedBy: null,
+        localViewerId: 'a1',
+        viewState: sanitizeStateForPlayer(canonical, 'a1'),
+        route: 'duel',
+        connectionStatus: 'idle',
+        connectionDetail: '',
+      });
+    },
+
+    start2v2CpuMatch: (deckIds, difficulty) => {
+      clearCpuTimer();
+      activeTransport?.dispose();
+      activeTransport = null;
+      const diff = difficulty ?? get().cpuDifficulty;
+      const decks = get().decks;
+      const resolve = (id: string, fallbackIdx: number) =>
+        decks.find((d) => d.id === id) ?? decks[fallbackIdx % decks.length] ?? decks[0];
+      const [dA1, dB1, dA2, dB2] = [
+        resolve(deckIds[0], 0),
+        resolve(deckIds[1], 1),
+        resolve(deckIds[2], 2),
+        resolve(deckIds[3], 0),
+      ];
+      const tag = diff === 'casual' ? 'Hermit' : 'Archmage';
+
+      const canonical = createInitialGameState({
+        matchId: `cpu-2v2-${Date.now()}`,
+        format: '2v2',
+        skipSetup: true,
+        players: [
+          { id: 'a1', name: get().playerName || 'Wandering Hermit', teamId: 'teamA', deckCards: dA1.cards },
+          { id: 'b1', name: `Rival ${tag} I (CPU)`, teamId: 'teamB', deckCards: dB1.cards },
+          { id: 'a2', name: `Ally ${tag} (CPU)`, teamId: 'teamA', deckCards: dA2.cards },
+          { id: 'b2', name: `Rival ${tag} II (CPU)`, teamId: 'teamB', deckCards: dB2.cards },
+        ],
+      });
+      hostCanonicalState = canonical;
+      set({
+        mode: 'cpu',
+        cpuDifficulty: diff,
+        cpuThinking: false,
+        cpuPlayerIds: ['a2', 'b1', 'b2'],
+        lastMatchDecks: { p1DeckId: dA1.id, p2DeckId: dB1.id },
+        rematchRequestedBy: null,
+        localViewerId: 'a1',
+        viewState: sanitizeStateForPlayer(canonical, 'a1'),
+        route: 'duel',
+        connectionStatus: 'idle',
+        connectionDetail: '',
+      });
+      scheduleCpuStepIfNeeded();
+    },
+
+    hostOnlineRoom: (format: GameFormat = '1v1') => {
+      clearCpuTimer();
       activeTransport?.dispose();
       hostCanonicalState = null;
+      remotePeerDecks.clear();
       const roomCode = generateRoomCode();
+      const hostDeck = get().decks.find((d) => d.id === get().selectedDeckId) ?? get().decks[0];
+      const hostDeckCount = Object.values(hostDeck.cards).reduce((a, b) => a + b, 0);
+      const initialSeats =
+        format === '2v2'
+          ? makeInitial2v2Seats(get().playerName || 'Host Wizard', hostDeckCount)
+          : [];
+
       const transport = new RitualPeerTransport({
         onStatusChange: (status, detail) =>
           set({ connectionStatus: status, connectionDetail: detail ?? '' }),
         onMessage: handleNetMessage,
+        onPeerDisconnect: (peerId) => {
+          const cur = get();
+          if (cur.mode === 'online-host' && cur.onlineFormat === '2v2' && !hostCanonicalState) {
+            const seats = cur.lobbySeats.map((st) =>
+              st.peerId === peerId
+                ? {
+                    seatId: st.seatId,
+                    teamId: st.teamId,
+                    kind: 'empty' as const,
+                    name: st.seatId === 'a2' ? 'Open Seat (Ally)' : `Open Seat (${st.seatId.toUpperCase()})`,
+                  }
+                : st
+            );
+            broadcastLobbySeats(seats);
+          }
+        },
       });
       activeTransport = transport;
       set({
         mode: 'online-host',
+        onlineFormat: format,
+        lobbySeats: initialSeats,
+        chatMessages: [],
+        cpuPlayerIds: [],
         roomCode,
         remoteGuestInfo: null,
         viewState: null,
-        localViewerId: 'host',
+        localViewerId: format === '2v2' ? 'a1' : 'host',
         route: 'lobby',
       });
-      transport.hostRoom(roomCode);
+      transport.hostRoom(roomCode, format === '2v2' ? 3 : 1);
     },
 
     joinOnlineRoom: (rawCode) => {
@@ -567,6 +910,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         pushToast('Enter a room code first.', 'error');
         return;
       }
+      clearCpuTimer();
       activeTransport?.dispose();
       hostCanonicalState = null;
       const deck = get().decks.find((d) => d.id === get().selectedDeckId) ?? get().decks[0];
@@ -579,6 +923,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       activeTransport = transport;
       set({
         mode: 'online-guest',
+        onlineFormat: '1v1',
+        lobbySeats: [],
+        chatMessages: [],
         roomCode: code,
         remoteGuestInfo: null,
         viewState: null,
@@ -594,13 +941,99 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
     },
 
+    toggleLobbySeatCpu: (seatId) => {
+      const s = get();
+      if (s.mode !== 'online-host' || s.onlineFormat !== '2v2') return;
+      const tag = s.cpuDifficulty === 'casual' ? 'Hermit' : 'Archmage';
+      const defaultCpuDeck = s.decks[1] ?? s.decks[0];
+      const deckCount = Object.values(defaultCpuDeck.cards).reduce((a, b) => a + b, 0);
+      const seats = s.lobbySeats.map((st) => {
+        if (st.seatId !== seatId || st.kind === 'host' || st.kind === 'guest') return st;
+        if (st.kind === 'empty') {
+          return {
+            ...st,
+            kind: 'cpu' as const,
+            name: st.seatId === 'a2' ? `Ally ${tag} (CPU)` : `Rival ${tag} (${st.seatId.toUpperCase()} CPU)`,
+            deckId: defaultCpuDeck.id,
+            deckCount,
+          };
+        }
+        return {
+          seatId: st.seatId,
+          teamId: st.teamId,
+          kind: 'empty' as const,
+          name: st.seatId === 'a2' ? 'Open Seat (Ally)' : `Open Seat (${st.seatId.toUpperCase()})`,
+        };
+      });
+      broadcastLobbySeats(seats);
+    },
+
+    requestLobbySeatSwap: (targetSeatId) => {
+      const s = get();
+      if (s.mode === 'online-guest' && s.onlineFormat === '2v2') {
+        activeTransport?.send({ type: 'REQUEST_SEAT_SWAP', targetSeatId });
+      }
+    },
+
     startHostedMatch: () => {
       const s = get();
-      if (s.mode !== 'online-host' || !s.remoteGuestInfo) {
+      if (s.mode !== 'online-host') return;
+      const hostDeck = s.decks.find((d) => d.id === s.selectedDeckId) ?? s.decks[0];
+
+      if (s.onlineFormat === '2v2') {
+        const emptySeats = s.lobbySeats.filter((st) => st.kind === 'empty');
+        if (emptySeats.length > 0) {
+          pushToast('Fill all 4 seats (with players or CPUs) before starting the 2v2 Hexagram.', 'error');
+          return;
+        }
+        const fallbackDeck = s.decks[1] ?? s.decks[0];
+        const cpuIds: PlayerId[] = [];
+        // Seat order in turnOrder MUST alternate teams: a1 -> b1 -> a2 -> b2
+        const orderedIds: PlayerId[] = ['a1', 'b1', 'a2', 'b2'];
+        const players = orderedIds.map((sid) => {
+          const seat = s.lobbySeats.find((st) => st.seatId === sid)!;
+          if (seat.kind === 'host') {
+            return {
+              id: sid,
+              name: s.playerName || 'Host Wizard',
+              teamId: seat.teamId ?? 'teamA',
+              deckCards: hostDeck.cards,
+            };
+          }
+          if (seat.kind === 'guest' && seat.peerId) {
+            const peerDeck = remotePeerDecks.get(seat.peerId);
+            return {
+              id: sid,
+              name: seat.name,
+              teamId: seat.teamId ?? 'teamB',
+              deckCards: peerDeck?.deckCards ?? fallbackDeck.cards,
+            };
+          }
+          cpuIds.push(sid);
+          const cpuDeck = s.decks.find((d) => d.id === seat.deckId) ?? fallbackDeck;
+          return {
+            id: sid,
+            name: seat.name,
+            teamId: seat.teamId ?? 'teamB',
+            deckCards: cpuDeck.cards,
+          };
+        });
+
+        const canonical = createInitialGameState({
+          matchId: `online-2v2-${s.roomCode}-${Date.now()}`,
+          format: '2v2',
+          skipSetup: cpuIds.length > 0,
+          players,
+        });
+        set({ route: 'duel', cpuPlayerIds: cpuIds, chatMessages: [] });
+        syncHostViews(canonical, true);
+        return;
+      }
+
+      if (!s.remoteGuestInfo) {
         pushToast('Wait for your opponent to connect before dealing.', 'error');
         return;
       }
-      const hostDeck = s.decks.find((d) => d.id === s.selectedDeckId) ?? s.decks[0];
       const canonical = createInitialGameState({
         matchId: `online-${s.roomCode}-${Date.now()}`,
         players: [
@@ -608,7 +1041,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           { id: 'guest', name: s.remoteGuestInfo.name, deckCards: s.remoteGuestInfo.deckCards },
         ],
       });
-      set({ route: 'duel' });
+      set({ route: 'duel', cpuPlayerIds: [], chatMessages: [] });
       syncHostViews(canonical, true);
     },
 
@@ -639,19 +1072,57 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
     },
 
+    sendChatMessage: (rawText, channel = 'all') => {
+      const text = rawText.trim();
+      if (!text) return;
+      const s = get();
+      const senderId = s.localViewerId;
+      const senderPlayer = s.viewState?.players[senderId];
+      const teamId =
+        senderPlayer?.teamId ?? s.lobbySeats.find((st) => st.seatId === senderId)?.teamId;
+      const entry: ChatEntry = {
+        id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        channel: s.viewState?.format === '2v2' || s.onlineFormat === '2v2' ? channel : 'all',
+        senderId,
+        senderName: senderPlayer?.name || s.playerName || 'Duelist',
+        teamId,
+        text,
+        timestamp: Date.now(),
+      };
+
+      if (s.mode === 'online-host') {
+        routeHostChat(entry);
+      } else if (s.mode === 'online-guest') {
+        activeTransport?.send({ type: 'CHAT_MESSAGE', entry });
+      } else {
+        appendChatLocal(entry);
+      }
+    },
+
     requestRematch: (swapDecks = false) => {
       const s = get();
+      const is2v2 = s.viewState?.format === '2v2';
       if (s.mode === 'cpu') {
         const p1Id = s.lastMatchDecks?.p1DeckId ?? s.selectedDeckId;
         const p2Id = s.lastMatchDecks?.p2DeckId ?? s.decks[1]?.id ?? s.decks[0].id;
-        s.startCpuMatch(swapDecks ? p2Id : p1Id, swapDecks ? p1Id : p2Id, s.cpuDifficulty);
+        if (is2v2) {
+          const p3Id = s.decks[2]?.id ?? p1Id;
+          s.start2v2CpuMatch(swapDecks ? [p2Id, p1Id, p3Id, p2Id] : [p1Id, p2Id, p3Id, p1Id], s.cpuDifficulty);
+        } else {
+          s.startCpuMatch(swapDecks ? p2Id : p1Id, swapDecks ? p1Id : p2Id, s.cpuDifficulty);
+        }
         pushToast(swapDecks ? 'Decks swapped — new duel dealt!' : 'Fresh duel dealt!');
         return;
       }
       if (s.mode === 'hotseat' || s.mode === 'solo') {
         const p1Id = s.lastMatchDecks?.p1DeckId ?? s.selectedDeckId;
         const p2Id = s.lastMatchDecks?.p2DeckId ?? s.decks[1]?.id ?? s.decks[0].id;
-        s.startLocalMatch(s.mode, swapDecks ? p2Id : p1Id, swapDecks ? p1Id : p2Id);
+        if (is2v2) {
+          const p3Id = s.decks[2]?.id ?? p1Id;
+          s.start2v2LocalMatch(s.mode, swapDecks ? [p2Id, p1Id, p3Id, p2Id] : [p1Id, p2Id, p3Id, p1Id]);
+        } else {
+          s.startLocalMatch(s.mode, swapDecks ? p2Id : p1Id, swapDecks ? p1Id : p2Id);
+        }
         pushToast(swapDecks ? 'Decks swapped — new duel dealt!' : 'Fresh duel dealt!');
         return;
       }
@@ -672,9 +1143,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       activeTransport?.dispose();
       activeTransport = null;
       hostCanonicalState = null;
+      remotePeerDecks.clear();
       clearRemotePeerCards();
       set({
         mode: 'none',
+        onlineFormat: '1v1',
+        lobbySeats: [],
+        chatMessages: [],
+        cpuPlayerIds: [],
         cpuThinking: false,
         viewState: null,
         roomCode: '',

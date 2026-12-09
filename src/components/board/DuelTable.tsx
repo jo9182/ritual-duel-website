@@ -5,6 +5,7 @@ import { CARD_BY_ID } from '../../data/cardLoader';
 import { KEYWORD_GLOSSARY } from '../../data/keywords';
 import { cardHasLore, elementalModifierValue, ELEMENT_META } from '../../engine/elements';
 import {
+  areAllies,
   computeSpiritAttackBreakdown,
   getActivePlayerId,
   getAvailableAttackTraps,
@@ -13,14 +14,16 @@ import {
   getEffectiveDissipation,
   getEffectiveElement,
   getLegalAttackTargets,
+  getOpponentIds,
   getRitualLevel,
+  getTeamMemberIds,
   isCombatUnlocked,
-  isFatigued,
 } from '../../engine/queries';
 import { getAttackPreview, getHandPlayOptions } from '../../engine/playability';
-import { CombatTargetRef, GamePhase, isHiddenCard } from '../../engine/state';
+import { CombatTargetRef, GamePhase, isHiddenCard, PlayerId, TeamId } from '../../engine/state';
 import { useGameStore } from '../../store/gameStore';
 import { CardBack, RitualCard } from '../card/RitualCard';
+import { HexagramField } from './HexagramField';
 import { PentagramField } from './PentagramField';
 import { TableOverrideDrawer } from './TableOverrideDrawer';
 import './DuelTable.css';
@@ -49,7 +52,9 @@ export const DuelTable: React.FC = () => {
   const [selectedHandId, setSelectedHandId] = useState<string | null>(null);
   const [pendingHandIntent, setPendingHandIntent] = useState<'set' | 'play-ritual' | null>(null);
   const [selectedRitualSlot, setSelectedRitualSlot] = useState<number | null>(null);
+  const [selectedRitualOwnerId, setSelectedRitualOwnerId] = useState<PlayerId | null>(null);
   const [selectedSummon, setSelectedSummon] = useState(false);
+  const [selectedSummonOwnerId, setSelectedSummonOwnerId] = useState<PlayerId | null>(null);
   const [dissipationSelection, setDissipationSelection] = useState<CombatTargetRef[]>([]);
   const [cutIndex, setCutIndex] = useState(12);
   const [openPile, setOpenPile] = useState<{ ownerId: string; pile: 'cemetery' | 'abyss' | 'deck' } | null>(null);
@@ -163,7 +168,9 @@ export const DuelTable: React.FC = () => {
         setSelectedHandId(null);
         setPendingHandIntent(null);
         setSelectedRitualSlot(null);
+        setSelectedRitualOwnerId(null);
         setSelectedSummon(false);
+        setSelectedSummonOwnerId(null);
         setDissipationSelection([]);
       } else if (e.key === ' ') {
         const myTurnNow = getActivePlayerId(viewState) === localViewerId;
@@ -178,7 +185,9 @@ export const DuelTable: React.FC = () => {
           setSelectedHandId(null);
           setPendingHandIntent(null);
           setSelectedRitualSlot(null);
+          setSelectedRitualOwnerId(null);
           setSelectedSummon(false);
+          setSelectedSummonOwnerId(null);
           setSlotChoice(null);
           setDissipationSelection([]);
           dispatchGameAction({ type: 'ADVANCE_PHASE' });
@@ -192,14 +201,23 @@ export const DuelTable: React.FC = () => {
   if (!viewState) return null;
 
   const selfId = viewState.viewerId;
-  const oppId = viewState.turnOrder.find((id) => id !== selfId) ?? selfId;
+  const is2v2 = viewState.format === '2v2';
   const self = viewState.players[selfId];
+  const selfTeamId: TeamId = self.teamId ?? 'teamA';
+  const oppTeamId: TeamId = selfTeamId === 'teamA' ? 'teamB' : 'teamA';
+  const allyId = is2v2
+    ? getTeamMemberIds(viewState, selfId).find((id) => id !== selfId) ?? null
+    : null;
+  const ally = allyId ? viewState.players[allyId] : null;
+  const opponentIds = getOpponentIds(viewState, selfId);
+  const oppId = opponentIds[0] ?? selfId;
   const opp = viewState.players[oppId];
+  const opp2 = opponentIds[1] ? viewState.players[opponentIds[1]] : null;
 
   const activePlayerId = getActivePlayerId(viewState);
   const isMyTurn = activePlayerId === selfId;
-  const selfRitualLevel = getRitualLevel(self);
-  const oppRitualLevel = getRitualLevel(opp);
+  const selfRitualLevel = getRitualLevel(self, viewState);
+  const oppRitualLevel = getRitualLevel(opp, viewState);
 
   const selectedHandCard = useMemo(
     () => self.hand.find((c) => c.instanceId === selectedHandId && !isHiddenCard(c)),
@@ -219,9 +237,12 @@ export const DuelTable: React.FC = () => {
 
   const selfSummonDef =
     self.summonZone && !isHiddenCard(self.summonZone) ? CARD_BY_ID[self.summonZone.cardId] : null;
-  const dissipationMax = selfSummonDef ? getEffectiveDissipation(self, selfSummonDef) : 1;
+  const dissipationMax = selfSummonDef ? getEffectiveDissipation(self, selfSummonDef, viewState) : 1;
 
-  const awaitingMyBlock = viewState.pendingCombat?.awaitingBlockDecisionFrom === selfId;
+  const awaitingMyBlock = Boolean(
+    viewState.pendingCombat?.awaitingBlockDecisionFrom &&
+      areAllies(viewState, viewState.pendingCombat.awaitingBlockDecisionFrom, selfId)
+  );
   const myBlockers = useMemo(() => {
     if (!awaitingMyBlock || !viewState.pendingCombat) return [];
     return getAvailableBlockers(viewState, viewState.pendingCombat.attackerPlayerId, viewState.pendingCombat.targets);
@@ -236,67 +257,92 @@ export const DuelTable: React.FC = () => {
     setSelectedHandId(null);
     setPendingHandIntent(null);
     setSelectedRitualSlot(null);
+    setSelectedRitualOwnerId(null);
     setSelectedSummon(false);
+    setSelectedSummonOwnerId(null);
     setSlotChoice(null);
   };
 
-  const handleClickOwnRitualSlot = (slotIdx: number) => {
-    const slot = self.ritualZones[slotIdx];
-    // Tap-to-play: a hand card is selected and the player taps any empty Ritual Zone
-    if (selectedHandId && slot === null && !pendingHandIntent && handOptions) {
-      if (handOptions.set.ok && handOptions.faceUp.ok) {
-        // Both are possible: ask which one (irreversible, so don't guess)
-        setSlotChoice(slotIdx);
-      } else if (handOptions.set.ok) {
-        dispatchGameAction({ type: 'SET_IN_RITUAL', handInstanceId: selectedHandId, slotIndex: slotIdx });
-        clearSelection();
-      } else {
-        pushToast(handOptions.set.reason ?? "You can't play that card right now.", 'error');
+  const handleClickOwnRitualSlot = (slotIdx: number, ownerId: PlayerId = selfId) => {
+    const ownerPlayer = viewState.players[ownerId] ?? self;
+    const slot = ownerPlayer.ritualZones[slotIdx];
+    const isOwnSide = ownerId === selfId;
+
+    // Players can only Set/Play/Shift into their own side of the Hexagram
+    if (isOwnSide) {
+      if (selectedHandId && slot === null && !pendingHandIntent && handOptions) {
+        if (handOptions.set.ok && handOptions.faceUp.ok) {
+          setSlotChoice(slotIdx);
+        } else if (handOptions.set.ok) {
+          dispatchGameAction({ type: 'SET_IN_RITUAL', handInstanceId: selectedHandId, slotIndex: slotIdx });
+          clearSelection();
+        } else {
+          pushToast(handOptions.set.reason ?? "You can't play that card right now.", 'error');
+        }
+        return;
       }
+      if (pendingHandIntent && selectedHandId && slot === null) {
+        dispatchGameAction({
+          type: pendingHandIntent === 'set' ? 'SET_IN_RITUAL' : 'PLAY_TO_RITUAL',
+          handInstanceId: selectedHandId,
+          slotIndex: slotIdx,
+        });
+        clearSelection();
+        return;
+      }
+      if (selectedSummon && selectedSummonOwnerId === selfId && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed) {
+        dispatchGameAction({ type: 'SHIFT_CARD', ritualSlotIndex: slotIdx });
+        clearSelection();
+        return;
+      }
+    } else if (selectedHandId && slot === null) {
+      pushToast("You can only set or play cards into your own 3 Ritual Zones.", 'error');
       return;
     }
-    if (pendingHandIntent && selectedHandId && slot === null) {
-      dispatchGameAction({
-        type: pendingHandIntent === 'set' ? 'SET_IN_RITUAL' : 'PLAY_TO_RITUAL',
-        handInstanceId: selectedHandId,
-        slotIndex: slotIdx,
-      });
-      clearSelection();
-      return;
-    }
-    if (selectedSummon && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed) {
-      dispatchGameAction({ type: 'SHIFT_CARD', ritualSlotIndex: slotIdx });
-      clearSelection();
-      return;
-    }
+
     setSelectedHandId(null);
     setPendingHandIntent(null);
     setSelectedSummon(false);
-    setSelectedRitualSlot(slotIdx === selectedRitualSlot ? null : slotIdx);
+    setSelectedSummonOwnerId(null);
+    const samePick = selectedRitualSlot === slotIdx && selectedRitualOwnerId === ownerId;
+    setSelectedRitualSlot(samePick ? null : slotIdx);
+    setSelectedRitualOwnerId(samePick ? null : ownerId);
   };
 
-  const handleClickOwnSummon = () => {
-    if (selectedHandId && selectedHandDef && self.summonZone === null && handOptions) {
-      if (handOptions.summon.ok) {
-        dispatchGameAction({ type: 'SUMMON_FROM_HAND', handInstanceId: selectedHandId });
-        clearSelection();
-      } else {
-        pushToast(handOptions.summon.reason ?? "You can't summon that right now.", 'error');
+  const handleClickOwnSummon = (ownerId: PlayerId = selfId) => {
+    if (ownerId === selfId) {
+      if (selectedHandId && selectedHandDef && self.summonZone === null && handOptions) {
+        if (handOptions.summon.ok) {
+          dispatchGameAction({ type: 'SUMMON_FROM_HAND', handInstanceId: selectedHandId });
+          clearSelection();
+        } else {
+          pushToast(handOptions.summon.reason ?? "You can't summon that right now.", 'error');
+        }
+        return;
       }
-      return;
-    }
-    if (selectedRitualSlot !== null && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed) {
-      dispatchGameAction({ type: 'SHIFT_CARD', ritualSlotIndex: selectedRitualSlot });
-      clearSelection();
-      return;
+      if (
+        selectedRitualSlot !== null &&
+        selectedRitualOwnerId === selfId &&
+        isMyTurn &&
+        viewState.phase === 'LAY' &&
+        !self.turnBudgets.shiftUsed
+      ) {
+        dispatchGameAction({ type: 'SHIFT_CARD', ritualSlotIndex: selectedRitualSlot });
+        clearSelection();
+        return;
+      }
     }
     setSelectedHandId(null);
     setPendingHandIntent(null);
     setSelectedRitualSlot(null);
-    setSelectedSummon((s) => !s);
+    setSelectedRitualOwnerId(null);
+    const same = selectedSummon && selectedSummonOwnerId === ownerId;
+    setSelectedSummon(!same);
+    setSelectedSummonOwnerId(same ? null : ownerId);
   };
 
   const handleClickOwnLand = () => {
+    const activeLand = is2v2 ? viewState.teams?.[selfTeamId]?.landZone ?? null : self.landZone;
     if (selectedHandId && selectedHandDef && handOptions && cardHasLore(selectedHandDef, 'Land')) {
       if (handOptions.land.ok) {
         dispatchGameAction({ type: 'PLAY_LAND', handInstanceId: selectedHandId });
@@ -304,22 +350,22 @@ export const DuelTable: React.FC = () => {
       } else {
         pushToast(handOptions.land.reason ?? "You can't play that Land right now.", 'error');
       }
-    } else if (self.landZone && !isHiddenCard(self.landZone)) {
-      setInspectedCardId(self.landZone.cardId);
+    } else if (activeLand && !isHiddenCard(activeLand)) {
+      setInspectedCardId(activeLand.cardId);
     }
   };
 
   const handleClickOpponentTarget = (ref: CombatTargetRef) => {
     const isLegal = legalAttackTargets.some((t) => t.instanceId === ref.instanceId);
     if (!isLegal) {
-      // Otherwise inspect if face-up
+      const targetPlayer = viewState.players[ref.playerId] ?? opp;
       const targetCard =
         ref.zone === 'summon'
-          ? opp.summonZone
+          ? targetPlayer.summonZone
           : ref.zone === 'land'
-            ? opp.landZone
+            ? (is2v2 ? viewState.teams?.[oppTeamId]?.landZone ?? targetPlayer.landZone : targetPlayer.landZone)
             : ref.slotIndex !== undefined
-              ? opp.ritualZones[ref.slotIndex]
+              ? targetPlayer.ritualZones[ref.slotIndex]
               : null;
       if (targetCard && !isHiddenCard(targetCard)) setInspectedCardId(targetCard.cardId);
       return;
@@ -339,16 +385,32 @@ export const DuelTable: React.FC = () => {
     setDissipationSelection([]);
   };
 
+  const resolvedRitualOwnerId = selectedRitualOwnerId ?? selfId;
+  const resolvedRitualOwner = viewState.players[resolvedRitualOwnerId] ?? self;
   const selectedRitualCard =
-    selectedRitualSlot !== null ? self.ritualZones[selectedRitualSlot] : null;
+    selectedRitualSlot !== null ? resolvedRitualOwner.ritualZones[selectedRitualSlot] : null;
   const selectedRitualDef =
     selectedRitualCard && !isHiddenCard(selectedRitualCard) ? CARD_BY_ID[selectedRitualCard.cardId] : null;
 
+  const resolvedSummonOwnerId = selectedSummonOwnerId ?? selfId;
+  const resolvedSummonOwner = viewState.players[resolvedSummonOwnerId] ?? self;
+
   const activeFieldCardForAbility =
-    selectedSummon && self.summonZone && !isHiddenCard(self.summonZone)
-      ? { zone: 'summon' as const, card: self.summonZone, def: CARD_BY_ID[self.summonZone.cardId] }
+    selectedSummon && resolvedSummonOwner.summonZone && !isHiddenCard(resolvedSummonOwner.summonZone)
+      ? {
+          ownerId: resolvedSummonOwnerId,
+          zone: 'summon' as const,
+          card: resolvedSummonOwner.summonZone,
+          def: CARD_BY_ID[resolvedSummonOwner.summonZone.cardId],
+        }
       : selectedRitualSlot !== null && selectedRitualCard && !isHiddenCard(selectedRitualCard) && selectedRitualCard.faceUp
-        ? { zone: 'ritual' as const, slotIndex: selectedRitualSlot, card: selectedRitualCard, def: selectedRitualDef! }
+        ? {
+            ownerId: resolvedRitualOwnerId,
+            zone: 'ritual' as const,
+            slotIndex: selectedRitualSlot,
+            card: selectedRitualCard,
+            def: selectedRitualDef!,
+          }
         : null;
 
   const ABILITY_IDS = new Set([
@@ -533,7 +595,9 @@ export const DuelTable: React.FC = () => {
           <button className="ink-btn ink-btn-ghost" style={{ padding: '0.3rem 0.65rem' }} onClick={leaveMatch}>
             <LogOut size={15} /> Leave
           </button>
-          <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.15rem' }}>RITUAL DUEL</strong>
+          <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.15rem' }}>
+            {is2v2 ? '⬡ RITUAL DUEL 2v2' : 'RITUAL DUEL'}
+          </strong>
           <span className="marginalia">
             Turn {viewState.turnNumber} · {mode.startsWith('online') ? `Room ${roomCode}` : mode.toUpperCase()}
           </span>
@@ -558,17 +622,45 @@ export const DuelTable: React.FC = () => {
             <Settings size={15} />
           </button>
           {(mode === 'hotseat' || mode === 'solo') && (
-            <button
-              className="ink-btn"
-              style={{ padding: '0.32rem 0.7rem', fontSize: '0.84rem' }}
-              onClick={() => {
-                clearSelection();
-                switchHotseatSeat(oppId);
-              }}
-              title="Switch perspective to the other duelist"
-            >
-              <RefreshCw size={14} /> View as {opp.name}
-            </button>
+            is2v2 ? (
+              <div className="seat-switcher-bar" title="Switch active viewer seat">
+                {viewState.turnOrder.map((pid) => {
+                  const p = viewState.players[pid];
+                  const isViewer = pid === selfId;
+                  const isAct = pid === activePlayerId;
+                  return (
+                    <button
+                      key={pid}
+                      className={`ink-btn ${isViewer ? 'ink-btn-primary' : 'ink-btn-ghost'}`}
+                      style={{
+                        padding: '0.25rem 0.5rem',
+                        fontSize: '0.76rem',
+                        borderColor: isAct ? 'var(--wax-crimson)' : undefined,
+                      }}
+                      onClick={() => {
+                        clearSelection();
+                        switchHotseatSeat(pid);
+                      }}
+                    >
+                      {isAct ? '★ ' : ''}
+                      {p.name}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <button
+                className="ink-btn"
+                style={{ padding: '0.32rem 0.7rem', fontSize: '0.84rem' }}
+                onClick={() => {
+                  clearSelection();
+                  switchHotseatSeat(oppId);
+                }}
+                title="Switch perspective to the other duelist"
+              >
+                <RefreshCw size={14} /> View as {opp.name}
+              </button>
+            )
           )}
 
           {canAdvance && (
@@ -763,7 +855,57 @@ export const DuelTable: React.FC = () => {
                           setSinisterTrapId(null);
                         }}
                       >
-                        Opp R{idx + 1} ({!isHiddenCard(slot) ? CARD_BY_ID[slot.cardId]?.name : 'Set Card'})
+                        {opp.name} R{idx + 1} ({!isHiddenCard(slot) ? CARD_BY_ID[slot.cardId]?.name : 'Set Card'})
+                      </button>
+                    ) : null
+                  )}
+                  {opp2?.ritualZones.map((slot, idx) =>
+                    slot ? (
+                      <button
+                        key={slot.instanceId}
+                        className="ink-btn"
+                        style={{ fontSize: '0.8rem', padding: '3px 8px' }}
+                        onClick={() => {
+                          dispatchGameAction({
+                            type: 'BLOCK_DECISION',
+                            acceptBlock: false,
+                            sinisterTrapInstanceId: sinisterTrapId,
+                            redirectTarget: {
+                              playerId: opp2.id,
+                              zone: 'ritual',
+                              slotIndex: idx,
+                              instanceId: slot.instanceId,
+                            },
+                          });
+                          setSinisterTrapId(null);
+                        }}
+                      >
+                        {opp2.name} R{idx + 1} ({!isHiddenCard(slot) ? CARD_BY_ID[slot.cardId]?.name : 'Set Card'})
+                      </button>
+                    ) : null
+                  )}
+                  {ally?.ritualZones.map((slot, idx) =>
+                    slot && slot.instanceId !== sinisterTrapId ? (
+                      <button
+                        key={slot.instanceId}
+                        className="ink-btn"
+                        style={{ fontSize: '0.8rem', padding: '3px 8px' }}
+                        onClick={() => {
+                          dispatchGameAction({
+                            type: 'BLOCK_DECISION',
+                            acceptBlock: false,
+                            sinisterTrapInstanceId: sinisterTrapId,
+                            redirectTarget: {
+                              playerId: ally.id,
+                              zone: 'ritual',
+                              slotIndex: idx,
+                              instanceId: slot.instanceId,
+                            },
+                          });
+                          setSinisterTrapId(null);
+                        }}
+                      >
+                        {ally.name} R{idx + 1} ({!isHiddenCard(slot) ? CARD_BY_ID[slot.cardId]?.name : 'Set Card'})
                       </button>
                     ) : null
                   )}
@@ -772,7 +914,22 @@ export const DuelTable: React.FC = () => {
             </div>
           )}
 
-          {/* Opponent's Board Strip */}
+          {/* Opponent's Board: 2v2 Shared Hexagram OR 1v1 Pentagram/Compact Strip */}
+          {is2v2 && opp2 ? (
+            <HexagramField
+              viewState={viewState}
+              teamId={oppTeamId}
+              leftPlayer={opp}
+              rightPlayer={opp2}
+              isOpponentSide={true}
+              activePlayerId={activePlayerId}
+              legalAttackTargets={legalAttackTargets}
+              dissipationSelection={dissipationSelection}
+              onClickOpponentTarget={handleClickOpponentTarget}
+              onOpenPile={(ownerId, pile) => setOpenPile({ ownerId, pile })}
+              onInspect={setInspectedCardId}
+            />
+          ) : (
           <section className="opponent-board-strip">
             <div className="player-hud-row">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
@@ -1041,6 +1198,7 @@ export const DuelTable: React.FC = () => {
             </div>
             )}
           </section>
+          )}
 
           {/* Combat Prompt Bar + Duel Links Active Keyword Walkthrough */}
           {isMyTurn && viewState.phase === 'COMBAT' && (
@@ -1099,10 +1257,27 @@ export const DuelTable: React.FC = () => {
           <div className="budget-strip">
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
               <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.08rem' }}>
-                {self.name} {isMyTurn ? '★ YOUR TURN' : '(Waiting...)'}
+                {self.name} {isMyTurn ? '★ YOUR TURN' : `(${viewState.players[activePlayerId]?.name ?? 'Waiting'}'s turn)`}
               </strong>
+              {mode === 'cpu' && cpuThinking && (
+                <span
+                  className="marginalia"
+                  style={{
+                    padding: '1px 8px',
+                    border: '1px dashed var(--wax-crimson)',
+                    borderRadius: 3,
+                    background: 'rgba(255, 250, 238, 0.85)',
+                    color: 'var(--wax-crimson)',
+                    fontSize: '0.88rem',
+                  }}
+                >
+                  {viewState.players[activePlayerId]?.name ?? 'CPU'} is pondering...
+                </span>
+              )}
               <span className="fortitude-badge">♥ {self.fortitude} Fortitude</span>
-              <span className="ritual-lv-badge">Ritual Lv. {selfRitualLevel} / 5</span>
+              <span className="ritual-lv-badge">
+                Ritual Lv. {selfRitualLevel} / {is2v2 ? 6 : 5}
+              </span>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
@@ -1113,35 +1288,77 @@ export const DuelTable: React.FC = () => {
             </div>
           </div>
 
-          {/* True Pentagram Playmat */}
-          <PentagramField
-            viewState={viewState}
-            player={self}
-            playerId={selfId}
-            selectedRitualSlot={selectedRitualSlot}
-            selectedSummon={selectedSummon}
-            canDropToRitual={Boolean((selectedHandId && handOptions?.set.ok) || (pendingHandIntent && selectedHandId)) || (selectedSummon && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed)}
-            canDropToSummon={
-              Boolean(selectedHandId && handOptions?.summon.ok && self.summonZone === null) ||
-              Boolean(
-                selectedRitualSlot !== null &&
-                  isMyTurn &&
-                  viewState.phase === 'LAY' &&
-                  !self.turnBudgets.shiftUsed
-              )
-            }
-            canDropToLand={Boolean(selectedHandId && handOptions?.land.ok)}
-            canDrawFromDeck={canDrawFromDeck}
-            onClickRitualSlot={handleClickOwnRitualSlot}
-            onClickSummonSlot={handleClickOwnSummon}
-            onClickLandSlot={handleClickOwnLand}
-            onDrawFromDeck={() => {
-              clearSelection();
-              dispatchGameAction({ type: 'ADVANCE_PHASE' });
-            }}
-            onOpenPile={(pile) => setOpenPile({ ownerId: selfId, pile })}
-            onInspect={setInspectedCardId}
-          />
+          {/* Own Team Board: 2v2 Shared Hexagram OR 1v1 Pentagram */}
+          {is2v2 && ally ? (
+            <HexagramField
+              viewState={viewState}
+              teamId={selfTeamId}
+              leftPlayer={self}
+              rightPlayer={ally}
+              isOpponentSide={false}
+              activePlayerId={activePlayerId}
+              selectedRitualTarget={
+                selectedRitualSlot !== null && selectedRitualOwnerId
+                  ? { ownerId: selectedRitualOwnerId, slotIndex: selectedRitualSlot }
+                  : null
+              }
+              selectedSummonOwnerId={selectedSummon ? selectedSummonOwnerId : null}
+              canDropToLeftRitual={
+                Boolean((selectedHandId && handOptions?.set.ok) || (pendingHandIntent && selectedHandId)) ||
+                (selectedSummon && selectedSummonOwnerId === selfId && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed)
+              }
+              canDropToLeftSummon={
+                Boolean(selectedHandId && handOptions?.summon.ok && self.summonZone === null) ||
+                Boolean(
+                  selectedRitualSlot !== null &&
+                    selectedRitualOwnerId === selfId &&
+                    isMyTurn &&
+                    viewState.phase === 'LAY' &&
+                    !self.turnBudgets.shiftUsed
+                )
+              }
+              canDropToLand={Boolean(selectedHandId && handOptions?.land.ok)}
+              canDrawFromDeck={canDrawFromDeck}
+              onClickOwnRitualSlot={(ownerId, slotIdx) => handleClickOwnRitualSlot(slotIdx, ownerId)}
+              onClickOwnSummonSlot={(ownerId) => handleClickOwnSummon(ownerId)}
+              onClickLandSlot={handleClickOwnLand}
+              onDrawFromDeck={() => {
+                clearSelection();
+                dispatchGameAction({ type: 'ADVANCE_PHASE' });
+              }}
+              onOpenPile={(ownerId, pile) => setOpenPile({ ownerId, pile })}
+              onInspect={setInspectedCardId}
+            />
+          ) : (
+            <PentagramField
+              viewState={viewState}
+              player={self}
+              playerId={selfId}
+              selectedRitualSlot={selectedRitualSlot}
+              selectedSummon={selectedSummon}
+              canDropToRitual={Boolean((selectedHandId && handOptions?.set.ok) || (pendingHandIntent && selectedHandId)) || (selectedSummon && isMyTurn && viewState.phase === 'LAY' && !self.turnBudgets.shiftUsed)}
+              canDropToSummon={
+                Boolean(selectedHandId && handOptions?.summon.ok && self.summonZone === null) ||
+                Boolean(
+                  selectedRitualSlot !== null &&
+                    isMyTurn &&
+                    viewState.phase === 'LAY' &&
+                    !self.turnBudgets.shiftUsed
+                )
+              }
+              canDropToLand={Boolean(selectedHandId && handOptions?.land.ok)}
+              canDrawFromDeck={canDrawFromDeck}
+              onClickRitualSlot={(slotIdx) => handleClickOwnRitualSlot(slotIdx, selfId)}
+              onClickSummonSlot={() => handleClickOwnSummon(selfId)}
+              onClickLandSlot={handleClickOwnLand}
+              onDrawFromDeck={() => {
+                clearSelection();
+                dispatchGameAction({ type: 'ADVANCE_PHASE' });
+              }}
+              onOpenPile={(pile) => setOpenPile({ ownerId: selfId, pile })}
+              onInspect={setInspectedCardId}
+            />
+          )}
 
           {/* Tap-to-play chooser: shown when both Set and Play Face-Up are possible for the tapped zone */}
           {slotChoice !== null && selectedHandDef && selectedHandId && handOptions && (
@@ -1275,6 +1492,7 @@ export const DuelTable: React.FC = () => {
                 <>
                   <div>
                     <strong style={{ fontFamily: 'var(--font-display)' }}>
+                      {resolvedRitualOwnerId !== selfId ? `${resolvedRitualOwner.name}'s ` : ''}
                       Ritual Zone {selectedRitualSlot + 1}: {selectedRitualDef.name}
                     </strong>{' '}
                     <span className="marginalia">
@@ -1286,14 +1504,19 @@ export const DuelTable: React.FC = () => {
                       <button
                         className="ink-btn ink-btn-primary"
                         onClick={() => {
-                          dispatchGameAction({ type: 'ACTIVATE_RITUAL_CARD', slotIndex: selectedRitualSlot });
+                          dispatchGameAction({
+                            type: 'ACTIVATE_RITUAL_CARD',
+                            slotIndex: selectedRitualSlot,
+                            targetOwnerId: resolvedRitualOwnerId,
+                          });
                           clearSelection();
                         }}
                       >
-                        Activate / Flip Face-Up
+                        {resolvedRitualOwnerId !== selfId ? "Activate Ally's Card" : 'Activate / Flip Face-Up'}
                       </button>
                     )}
                     {isMyTurn &&
+                      resolvedRitualOwnerId === selfId &&
                       viewState.phase === 'LAY' &&
                       selectedRitualCard.faceUp &&
                       selectedRitualDef.type === 'spirit' &&
@@ -1349,6 +1572,7 @@ export const DuelTable: React.FC = () => {
                               type: 'USE_CARD_ABILITY',
                               zone: activeFieldCardForAbility.zone,
                               slotIndex: activeFieldCardForAbility.slotIndex,
+                              targetOwnerId: activeFieldCardForAbility.ownerId,
                               payload: { damage: xibalbaDmg },
                             })
                           }
@@ -1367,6 +1591,7 @@ export const DuelTable: React.FC = () => {
                                 type: 'USE_CARD_ABILITY',
                                 zone: activeFieldCardForAbility.zone,
                                 slotIndex: activeFieldCardForAbility.slotIndex,
+                                targetOwnerId: activeFieldCardForAbility.ownerId,
                                 payload: { targetSlotIndex: idx },
                               })
                             }
@@ -1383,6 +1608,7 @@ export const DuelTable: React.FC = () => {
                             type: 'USE_CARD_ABILITY',
                             zone: activeFieldCardForAbility.zone,
                             slotIndex: activeFieldCardForAbility.slotIndex,
+                            targetOwnerId: activeFieldCardForAbility.ownerId,
                           })
                         }
                       >
@@ -1488,6 +1714,43 @@ export const DuelTable: React.FC = () => {
             </div>
             </div>
           </section>
+
+          {/* 2v2 Ally Hand Peek Strip (teammates can see each other's hand!) */}
+          {is2v2 && ally && (
+            <section className="ally-hand-strip">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.84rem', color: '#1a5e63' }}>
+                  ⬡ ALLY HAND — {ally.name} ({ally.hand.length})
+                </strong>
+                <span className="marginalia" style={{ fontSize: '0.78rem' }}>
+                  Teammate visibility · Click any card on {ally.name}&apos;s side of the Hexagram to activate it
+                </span>
+              </div>
+              <div className="ally-hand-row">
+                {ally.hand.length === 0 ? (
+                  <span className="marginalia">Ally&apos;s hand is empty.</span>
+                ) : (
+                  ally.hand.map((c) => {
+                    if (isHiddenCard(c)) return <CardBack key={c.instanceId} scale="board" />;
+                    const def = CARD_BY_ID[c.cardId];
+                    if (!def) return null;
+                    return (
+                      <div key={c.instanceId} style={{ flexShrink: 0 }}>
+                        <RitualCard
+                          card={def}
+                          scale="board"
+                          instance={c}
+                          effectiveLevel={getEffectiveCardLevel(viewState, ally.id, def)}
+                          onClick={() => setInspectedCardId(def.id)}
+                          onInspect={setInspectedCardId}
+                        />
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+          )}
         </main>
 
         {/* Right Side Folio: Chronicle Log, Live Wu Xing Breakdown, Wizard's Table Override */}
@@ -1544,11 +1807,14 @@ export const DuelTable: React.FC = () => {
                     <button
                       className="ink-btn"
                       onClick={() => {
-                        dispatchGameAction({ type: 'CUT_DECK', cutIndex }, selfId);
-                        dispatchGameAction({ type: 'CUT_DECK', cutIndex: Math.floor(self.deckCount / 2) }, oppId);
+                        for (const pid of viewState.turnOrder) {
+                          if (!viewState.players[pid].hasCutOpponentDeck) {
+                            dispatchGameAction({ type: 'CUT_DECK', cutIndex: Math.max(1, Math.floor(self.deckCount / 2)) }, pid);
+                          }
+                        }
                       }}
                     >
-                      Split Both (Quick Setup)
+                      Split All (Quick Setup)
                     </button>
                   )}
                 </div>
@@ -1596,19 +1862,18 @@ export const DuelTable: React.FC = () => {
                 {viewState.lastRollSummary}
               </div>
             )}
-            <div style={{ display: 'flex', justifyContent: 'space-around', marginBottom: '1rem', fontFamily: 'var(--font-display)', fontSize: '1.15rem' }}>
-              <div>
-                {self.name}:{' '}
-                <strong>
-                  {self.initiativeRoll ? `${['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'][self.initiativeRoll - 1]} (${self.initiativeRoll})` : '—'}
-                </strong>
-              </div>
-              <div>
-                {opp.name}:{' '}
-                <strong>
-                  {opp.initiativeRoll ? `${['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'][opp.initiativeRoll - 1]} (${opp.initiativeRoll})` : '—'}
-                </strong>
-              </div>
+            <div style={{ display: 'flex', justifyContent: 'space-around', flexWrap: 'wrap', gap: '0.5rem 1rem', marginBottom: '1rem', fontFamily: 'var(--font-display)', fontSize: '1.05rem' }}>
+              {viewState.turnOrder.map((pid) => {
+                const p = viewState.players[pid];
+                return (
+                  <div key={pid}>
+                    {p.name}:{' '}
+                    <strong>
+                      {p.initiativeRoll ? `${['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'][p.initiativeRoll - 1]} (${p.initiativeRoll})` : '—'}
+                    </strong>
+                  </div>
+                );
+              })}
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
               {self.initiativeRoll === null ? (
@@ -1619,17 +1884,20 @@ export const DuelTable: React.FC = () => {
                   Roll d6
                 </button>
               ) : (
-                <span className="marginalia">Waiting for {opp.name} to roll...</span>
+                <span className="marginalia">Waiting for other duelists to roll...</span>
               )}
               {(mode === 'hotseat' || mode === 'solo') && (
                 <button
                   className="ink-btn ink-btn-primary"
                   onClick={() => {
-                    if (self.initiativeRoll === null) dispatchGameAction({ type: 'ROLL_INITIATIVE' }, selfId);
-                    if (opp.initiativeRoll === null) dispatchGameAction({ type: 'ROLL_INITIATIVE' }, oppId);
+                    for (const pid of viewState.turnOrder) {
+                      if (viewState.players[pid].initiativeRoll === null) {
+                        dispatchGameAction({ type: 'ROLL_INITIATIVE' }, pid);
+                      }
+                    }
                   }}
                 >
-                  Roll Both Dice
+                  {is2v2 ? 'Roll All 4 Dice' : 'Roll Both Dice'}
                 </button>
               )}
             </div>
@@ -1827,9 +2095,11 @@ export const DuelTable: React.FC = () => {
             <h1 style={{ fontSize: '2.1rem', color: 'var(--wax-crimson)' }}>
               {viewState.winnerId === 'DRAW_ALL_LOSE'
                 ? 'EVERYONE LOSES!'
-                : viewState.winnerId === selfId
+                : viewState.winnerId === selfId || (is2v2 && viewState.winnerId === selfTeamId)
                   ? 'VICTORY!'
-                  : `${viewState.players[viewState.winnerId ?? '']?.name ?? 'Opponent'} WINS`}
+                  : viewState.winnerId === 'teamA' || viewState.winnerId === 'teamB'
+                    ? `${viewState.teams?.[viewState.winnerId]?.name ?? 'Opposing Team'} WINS`
+                    : `${viewState.players[viewState.winnerId ?? '']?.name ?? 'Opponent'} WINS`}
             </h1>
             <p style={{ fontSize: '1.08rem', margin: '0.6rem 0 1.25rem' }}>{viewState.winReason}</p>
             {rematchRequestedBy && (

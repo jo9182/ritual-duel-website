@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { ArrowLeft, Check, Copy, Link2, Play, RefreshCw } from 'lucide-react';
-import { buildInviteUrl } from '../net/protocol';
+import { ArrowLeft, Bot, Check, Copy, Link2, Play, RefreshCw, Users } from 'lucide-react';
+import { CpuDifficulty } from '../engine/cpuAi';
+import { buildInviteUrl, LobbySeatInfo } from '../net/protocol';
 import { useGameStore } from '../store/gameStore';
 
 export const OnlineLobby: React.FC = () => {
   const {
     mode,
+    onlineFormat,
+    lobbySeats,
+    localViewerId,
     roomCode,
     playerName,
     connectionStatus,
@@ -15,7 +19,11 @@ export const OnlineLobby: React.FC = () => {
     decks,
     selectedDeckId,
     setSelectedDeckId,
+    cpuDifficulty,
+    setCpuDifficulty,
     hostOnlineRoom,
+    toggleLobbySeatCpu,
+    requestLobbySeatSwap,
     startHostedMatch,
     leaveMatch,
     pushToast,
@@ -25,6 +33,8 @@ export const OnlineLobby: React.FC = () => {
   const [copied, setCopied] = useState(false);
 
   const inviteUrl = roomCode ? buildInviteUrl(roomCode) : '';
+  const is2v2 = onlineFormat === '2v2';
+  const all2v2SeatsFilled = is2v2 && lobbySeats.length === 4 && lobbySeats.every((s) => s.kind !== 'empty');
 
   useEffect(() => {
     if (!inviteUrl) return;
@@ -49,18 +59,107 @@ export const OnlineLobby: React.FC = () => {
     }
   };
 
+  const render2v2SeatCard = (seat: LobbySeatInfo) => {
+    const isMe = seat.seatId === localViewerId;
+    const isHostUser = mode === 'online-host';
+    return (
+      <div
+        key={seat.seatId}
+        style={{
+          padding: '0.75rem',
+          border: isMe ? '2px solid var(--wax-crimson)' : '1.5px solid var(--ink-iron)',
+          background: seat.kind === 'empty' ? 'rgba(255, 250, 238, 0.42)' : 'rgba(255, 250, 238, 0.82)',
+          borderRadius: 4,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+          <span style={{ fontFamily: 'var(--font-display)', fontSize: '0.76rem', color: 'var(--ink-sepia)' }}>
+            {seat.seatId.toUpperCase()} · {seat.kind.toUpperCase()}
+            {isMe ? ' (YOU)' : ''}
+          </span>
+          {seat.deckCount !== undefined && (
+            <span className="marginalia" style={{ fontSize: '0.74rem' }}>
+              {seat.deckCount} cards
+            </span>
+          )}
+        </div>
+
+        <div
+          style={{
+            fontSize: '1.05rem',
+            fontWeight: 700,
+            color:
+              seat.kind === 'guest'
+                ? 'var(--herb-green)'
+                : seat.kind === 'empty'
+                  ? 'var(--ink-faded)'
+                  : 'var(--ink-black)',
+          }}
+        >
+          {seat.name}
+        </div>
+
+        {isMe && (
+          <select
+            className="ink-input"
+            style={{ width: '100%', fontSize: '0.86rem' }}
+            value={selectedDeckId}
+            onChange={(e) => setSelectedDeckId(e.target.value)}
+          >
+            {decks.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {isHostUser && (seat.kind === 'empty' || seat.kind === 'cpu') && (
+          <button
+            className={`ink-btn ${seat.kind === 'cpu' ? 'ink-btn-ghost' : ''}`}
+            style={{ fontSize: '0.78rem', padding: '3px 8px' }}
+            onClick={() => toggleLobbySeatCpu(seat.seatId)}
+          >
+            <Bot size={13} /> {seat.kind === 'cpu' ? 'Remove CPU (Open Seat)' : 'Fill with CPU'}
+          </button>
+        )}
+
+        {!isHostUser && seat.kind === 'empty' && (
+          <button
+            className="ink-btn"
+            style={{ fontSize: '0.78rem', padding: '3px 8px' }}
+            onClick={() => requestLobbySeatSwap(seat.seatId)}
+          >
+            Switch to This Seat
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div style={{ minHeight: '100vh', padding: '1.5rem 1rem', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-      <div className="parchment-sheet" style={{ maxWidth: 680, width: '100%', padding: '1.75rem' }}>
+      <div className="parchment-sheet" style={{ maxWidth: 740, width: '100%', padding: '1.75rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
           <button className="ink-btn ink-btn-ghost" onClick={leaveMatch}>
             <ArrowLeft size={16} /> Back to Satchel
           </button>
-          <span className="marginalia">WebRTC Peer-to-Peer Circle</span>
+          <span className="marginalia">
+            {is2v2 ? '⬡ 2v2 Shared Hexagram · WebRTC P2P' : 'WebRTC Peer-to-Peer Circle'}
+          </span>
         </div>
 
         <h1 style={{ fontSize: '2rem', borderBottom: '2px solid var(--ink-black)', paddingBottom: 8 }}>
-          {mode === 'online-host' ? 'Summoning Circle (Host)' : 'Joining Circle (Guest)'}
+          {mode === 'online-host'
+            ? is2v2
+              ? '⬡ 2v2 Hexagram Circle (Host)'
+              : 'Summoning Circle (Host)'
+            : is2v2
+              ? '⬡ Joining 2v2 Hexagram Circle'
+              : 'Joining Circle (Guest)'}
         </h1>
 
         <div
@@ -100,7 +199,11 @@ export const OnlineLobby: React.FC = () => {
                   {copied ? <Check size={15} /> : <Copy size={15} />}
                   {copied ? 'Copied Link!' : 'Copy Invite Link'}
                 </button>
-                <button className="ink-btn ink-btn-ghost" onClick={hostOnlineRoom} title="Generate fresh room code">
+                <button
+                  className="ink-btn ink-btn-ghost"
+                  onClick={() => hostOnlineRoom(onlineFormat)}
+                  title="Generate fresh room code"
+                >
                   <RefreshCw size={15} /> New Seal
                 </button>
               </div>
@@ -119,90 +222,132 @@ export const OnlineLobby: React.FC = () => {
                 dangerouslySetInnerHTML={{ __html: qrSvg }}
               />
               <span className="marginalia" style={{ fontSize: '0.9rem' }}>
-                <Link2 size={12} style={{ verticalAlign: 'middle' }} /> Scan on another phone to join
+                <Link2 size={12} style={{ verticalAlign: 'middle' }} /> Scan on another device to join
               </span>
             </div>
           )}
         </div>
 
-        {/* Duelist Roster */}
-        <div
-          style={{
-            marginTop: '1.25rem',
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: '0.9rem',
-          }}
-        >
-          <div
-            style={{
-              padding: '0.85rem',
-              border: '1.5px solid var(--ink-iron)',
-              background: 'rgba(255, 250, 238, 0.7)',
-              borderRadius: 4,
-            }}
-          >
-            <div style={{ fontFamily: 'var(--font-display)', fontSize: '0.8rem', color: 'var(--ink-sepia)' }}>
-              YOU ({mode === 'online-host' ? 'HOST' : 'GUEST'})
-            </div>
-            <div style={{ fontSize: '1.15rem', fontWeight: 700, margin: '4px 0' }}>{playerName}</div>
-            <select
-              className="ink-input"
-              style={{ width: '100%', fontSize: '0.9rem' }}
-              value={selectedDeckId}
-              onChange={(e) => setSelectedDeckId(e.target.value)}
-            >
-              {decks.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div
-            style={{
-              padding: '0.85rem',
-              border: '1.5px solid var(--ink-iron)',
-              background: 'rgba(255, 250, 238, 0.5)',
-              borderRadius: 4,
-            }}
-          >
-            <div style={{ fontFamily: 'var(--font-display)', fontSize: '0.8rem', color: 'var(--ink-sepia)' }}>
-              CHALLENGER
-            </div>
-            {mode === 'online-host' ? (
-              remoteGuestInfo ? (
-                <>
-                  <div style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--herb-green)', margin: '4px 0' }}>
-                    {remoteGuestInfo.name}
-                  </div>
-                  <div className="marginalia">Deck locked ({Object.values(remoteGuestInfo.deckCards).reduce((a, b) => a + b, 0)} cards) — Ready!</div>
-                </>
-              ) : (
-                <div className="marginalia" style={{ marginTop: 8 }}>
-                  Waiting for a challenger to enter the code or scan the QR seal...
-                </div>
-              )
-            ) : (
-              <div className="marginalia" style={{ marginTop: 8 }}>
-                {connectionStatus === 'connected'
-                  ? 'Linked to host! Waiting for host to deal the opening parchment...'
-                  : 'Reaching through the woods...'}
+        {/* Duelist Roster: 2v2 Dual-Team Hexagram Roster OR 1v1 2-Seat Roster */}
+        {is2v2 ? (
+          <div style={{ marginTop: '1.2rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            {mode === 'online-host' && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span className="marginalia">
+                  Invite 1–3 friends with the code above, or fill any open seat with a CPU for Co-op!
+                </span>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.84rem' }}>
+                  <span style={{ fontFamily: 'var(--font-display)' }}>CPU Style:</span>
+                  <select
+                    className="ink-input"
+                    style={{ fontSize: '0.84rem', padding: '2px 6px' }}
+                    value={cpuDifficulty}
+                    onChange={(e) => setCpuDifficulty(e.target.value as CpuDifficulty)}
+                  >
+                    <option value="casual">Tipsy Hermit (Casual)</option>
+                    <option value="tactical">Woods Archmage (Tactical)</option>
+                  </select>
+                </label>
               </div>
             )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontFamily: 'var(--font-display)', fontSize: '0.92rem' }}>
+                  <Users size={15} color="#1a5e63" /> TEAM A — SHARED HEXAGRAM I
+                </div>
+                {lobbySeats.filter((s) => s.teamId === 'teamA').map(render2v2SeatCard)}
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontFamily: 'var(--font-display)', fontSize: '0.92rem' }}>
+                  <Users size={15} color="var(--wax-crimson)" /> TEAM B — SHARED HEXAGRAM II
+                </div>
+                {lobbySeats.filter((s) => s.teamId === 'teamB').map(render2v2SeatCard)}
+              </div>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div
+            style={{
+              marginTop: '1.25rem',
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '0.9rem',
+            }}
+          >
+            <div
+              style={{
+                padding: '0.85rem',
+                border: '1.5px solid var(--ink-iron)',
+                background: 'rgba(255, 250, 238, 0.7)',
+                borderRadius: 4,
+              }}
+            >
+              <div style={{ fontFamily: 'var(--font-display)', fontSize: '0.8rem', color: 'var(--ink-sepia)' }}>
+                YOU ({mode === 'online-host' ? 'HOST' : 'GUEST'})
+              </div>
+              <div style={{ fontSize: '1.15rem', fontWeight: 700, margin: '4px 0' }}>{playerName}</div>
+              <select
+                className="ink-input"
+                style={{ width: '100%', fontSize: '0.9rem' }}
+                value={selectedDeckId}
+                onChange={(e) => setSelectedDeckId(e.target.value)}
+              >
+                {decks.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div
+              style={{
+                padding: '0.85rem',
+                border: '1.5px solid var(--ink-iron)',
+                background: 'rgba(255, 250, 238, 0.5)',
+                borderRadius: 4,
+              }}
+            >
+              <div style={{ fontFamily: 'var(--font-display)', fontSize: '0.8rem', color: 'var(--ink-sepia)' }}>
+                CHALLENGER
+              </div>
+              {mode === 'online-host' ? (
+                remoteGuestInfo ? (
+                  <>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--herb-green)', margin: '4px 0' }}>
+                      {remoteGuestInfo.name}
+                    </div>
+                    <div className="marginalia">
+                      Deck locked ({Object.values(remoteGuestInfo.deckCards).reduce((a, b) => a + b, 0)} cards) — Ready!
+                    </div>
+                  </>
+                ) : (
+                  <div className="marginalia" style={{ marginTop: 8 }}>
+                    Waiting for a challenger to enter the code or scan the QR seal...
+                  </div>
+                )
+              ) : (
+                <div className="marginalia" style={{ marginTop: 8 }}>
+                  {connectionStatus === 'connected'
+                    ? 'Linked to host! Waiting for host to deal the opening parchment...'
+                    : 'Reaching through the woods...'}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {mode === 'online-host' && (
           <div style={{ marginTop: '1.4rem', display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
             <button
               className="ink-btn ink-btn-crimson"
-              disabled={!remoteGuestInfo}
+              disabled={is2v2 ? !all2v2SeatsFilled : !remoteGuestInfo}
               onClick={startHostedMatch}
               style={{ fontSize: '1.08rem', padding: '0.65rem 1.4rem' }}
             >
-              <Play size={17} /> Begin Ritual Duel
+              <Play size={17} /> {is2v2 ? 'Begin 2v2 Hexagram Duel' : 'Begin Ritual Duel'}
             </button>
           </div>
         )}

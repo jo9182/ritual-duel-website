@@ -113,6 +113,45 @@ export const SettingsModal: React.FC = () => {
           </span>
         </div>
 
+        {/* 2v2 Hexagram Playmat Style */}
+        <div
+          style={{
+            padding: '0.8rem',
+            background: 'rgba(255, 250, 238, 0.72)',
+            border: '1.5px solid var(--ink-iron)',
+            borderRadius: 4,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.85rem' }}>
+            2v2 HEXAGRAM PLAYMAT STYLE
+          </strong>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`ink-btn ${settings.hexagramStyle === 'orichalcos' ? 'ink-btn-primary' : ''}`}
+              style={{ flex: 1, fontSize: '0.84rem' }}
+              onClick={() => updateSettings({ hexagramStyle: 'orichalcos' })}
+            >
+              ⬡ Unicursal Seal (Top/Bottom)
+            </button>
+            <button
+              type="button"
+              className={`ink-btn ${settings.hexagramStyle === 'parchment' ? 'ink-btn-primary' : ''}`}
+              style={{ flex: 1, fontSize: '0.84rem' }}
+              onClick={() => updateSettings({ hexagramStyle: 'parchment' })}
+            >
+              Side-by-Side Hexagram (3+3)
+            </button>
+          </div>
+          <span style={{ fontSize: '0.86rem', color: 'var(--ink-sepia)' }}>
+            Choose between the parchment-ink <strong>Unicursal Seal</strong> (left gets left + bottom; right gets right + top) and the{' '}
+            <strong>Side-by-Side 3+3 Hexagram</strong> (3 points on each side).
+          </span>
+        </div>
+
         {/* Woods Wizard Flavor & Visual Touches */}
         <div
           style={{

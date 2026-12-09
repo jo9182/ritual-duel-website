@@ -1,6 +1,16 @@
 import { CardDefinition, Element } from '../types/card';
 
 export type PlayerId = string;
+export type GameFormat = '1v1' | '2v2';
+export type TeamId = 'teamA' | 'teamB';
+
+export interface TeamState {
+  id: TeamId;
+  name: string;
+  memberIds: PlayerId[];
+  /** Shared Land Zone for the team's Hexagram (2v2 mode) */
+  landZone: CardInstance | null;
+}
 
 export type GamePhase =
   | 'SETUP_CUT'
@@ -64,10 +74,11 @@ export interface TurnBudgets {
 export interface PlayerState {
   id: PlayerId;
   name: string;
+  teamId?: TeamId;
   fortitude: number;
   deck: CardInstance[];
   hand: CardInstance[];
-  /** Five ritual zones arranged in a pentagram (indices 0..4) */
+  /** 5 ritual zones in 1v1 (pentagram) or 3 ritual zones per ally in 2v2 (shared hexagram) */
   ritualZones: (CardInstance | null)[];
   summonZone: CardInstance | null;
   landZone: CardInstance | null;
@@ -85,6 +96,7 @@ export interface PlayerState {
 export interface SanitizedPlayerState {
   id: PlayerId;
   name: string;
+  teamId?: TeamId;
   fortitude: number;
   deckCount: number;
   /** Full deck is only included for own player (so Call/Transform search works) or empty for opponent */
@@ -194,6 +206,8 @@ export interface LogEntry {
 
 export interface GameState {
   matchId: string;
+  format: GameFormat;
+  teams?: Record<TeamId, TeamState>;
   seq: number;
   turnNumber: number;
   phase: GamePhase;
@@ -203,7 +217,7 @@ export interface GameState {
   pendingCombat: PendingCombat | null;
   pendingEffects: PendingEffectPrompt[];
   lastRollSummary: string | null;
-  winnerId: PlayerId | 'DRAW_ALL_LOSE' | null;
+  winnerId: PlayerId | TeamId | 'DRAW_ALL_LOSE' | null;
   winReason: string | null;
   log: LogEntry[];
   /** Custom card registry overrides if any */
@@ -213,6 +227,8 @@ export interface GameState {
 export interface PlayerViewState {
   viewerId: PlayerId;
   matchId: string;
+  format: GameFormat;
+  teams?: Record<TeamId, TeamState>;
   seq: number;
   turnNumber: number;
   phase: GamePhase;
@@ -222,7 +238,7 @@ export interface PlayerViewState {
   pendingCombat: PendingCombat | null;
   pendingEffect: PendingEffectPrompt | null;
   lastRollSummary: string | null;
-  winnerId: PlayerId | 'DRAW_ALL_LOSE' | null;
+  winnerId: PlayerId | TeamId | 'DRAW_ALL_LOSE' | null;
   winReason: string | null;
   log: LogEntry[];
 }
@@ -234,7 +250,7 @@ export type GameAction =
   | { type: 'SET_IN_RITUAL'; handInstanceId: string; slotIndex: number }
   | { type: 'PLAY_TO_RITUAL'; handInstanceId: string; slotIndex: number }
   | { type: 'SUMMON_FROM_HAND'; handInstanceId: string }
-  | { type: 'ACTIVATE_RITUAL_CARD'; slotIndex: number }
+  | { type: 'ACTIVATE_RITUAL_CARD'; slotIndex: number; targetOwnerId?: PlayerId }
   | { type: 'SHIFT_CARD'; ritualSlotIndex: number }
   | { type: 'PLAY_LAND'; handInstanceId: string }
   | { type: 'DECLARE_ATTACK'; targets: CombatTargetRef[] }
@@ -246,7 +262,13 @@ export type GameAction =
       redirectTarget?: CombatTargetRef;
     }
   | { type: 'RESOLVE_EFFECT_CHOICE'; promptId: string; chosenInstanceId: string | null }
-  | { type: 'USE_CARD_ABILITY'; zone: 'summon' | 'ritual'; slotIndex?: number; payload?: Record<string, unknown> }
+  | {
+      type: 'USE_CARD_ABILITY';
+      zone: 'summon' | 'ritual';
+      slotIndex?: number;
+      targetOwnerId?: PlayerId;
+      payload?: Record<string, unknown>;
+    }
   | { type: 'CAST_PACT_VOTE'; nomineePlayerId: PlayerId }
   | { type: 'FORFEIT' }
   // Wizard's Table Override (manual logged controls for playtesting & custom rulings)

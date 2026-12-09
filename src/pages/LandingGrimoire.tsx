@@ -16,6 +16,8 @@ export const LandingGrimoire: React.FC = () => {
     joinOnlineRoom,
     startLocalMatch,
     startCpuMatch,
+    start2v2LocalMatch,
+    start2v2CpuMatch,
     cpuDifficulty,
     setCpuDifficulty,
     setRoute,
@@ -25,6 +27,9 @@ export const LandingGrimoire: React.FC = () => {
 
   const [joinCode, setJoinCode] = useState('');
   const [p2DeckId, setP2DeckId] = useState(decks[1]?.id ?? decks[0]?.id ?? '');
+  const [allyDeckId, setAllyDeckId] = useState(decks[0]?.id ?? '');
+  const [localFormat, setLocalFormat] = useState<'1v1' | '2v2'>('1v1');
+  const [onlineHostFormat, setOnlineHostFormat] = useState<'1v1' | '2v2'>('1v1');
   const [noteIdx, setNoteIdx] = useState(() => Math.floor(Math.random() * MARGIN_NOTES.length));
 
   const nextNote = () => setNoteIdx((i) => (i + 1) % MARGIN_NOTES.length);
@@ -153,15 +158,54 @@ export const LandingGrimoire: React.FC = () => {
               gap: '0.7rem',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Users size={18} color="var(--wax-crimson)" />
-              <h2 style={{ fontSize: '1.22rem' }}>Online Duel</h2>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Users size={18} color="var(--wax-crimson)" />
+                <h2 style={{ fontSize: '1.22rem' }}>Online Duel</h2>
+              </div>
+              <div style={{ display: 'inline-flex', border: '1.5px solid var(--ink-black)', borderRadius: 4, overflow: 'hidden' }}>
+                <button
+                  type="button"
+                  onClick={() => setOnlineHostFormat('1v1')}
+                  style={{
+                    padding: '2px 8px',
+                    fontSize: '0.76rem',
+                    fontFamily: 'var(--font-display)',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: onlineHostFormat === '1v1' ? 'var(--ink-black)' : 'transparent',
+                    color: onlineHostFormat === '1v1' ? 'var(--paper-cream)' : 'var(--ink-black)',
+                  }}
+                >
+                  1v1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnlineHostFormat('2v2')}
+                  style={{
+                    padding: '2px 8px',
+                    fontSize: '0.76rem',
+                    fontFamily: 'var(--font-display)',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: onlineHostFormat === '2v2' ? 'var(--wax-crimson)' : 'transparent',
+                    color: onlineHostFormat === '2v2' ? 'var(--paper-cream)' : 'var(--ink-black)',
+                  }}
+                >
+                  ⬡ 2v2 / Co-op
+                </button>
+              </div>
             </div>
-            <p style={{ margin: 0, fontSize: '0.94rem', color: 'var(--ink-sepia)' }}>
-              Connect two devices directly with a room code or QR link.
+            <p style={{ margin: 0, fontSize: '0.92rem', color: 'var(--ink-sepia)' }}>
+              {onlineHostFormat === '2v2'
+                ? 'Host a 2–4 player Shared Hexagram room (fill open seats with CPUs for Co-op, with private Team Chat).'
+                : 'Connect two devices directly with a room code or QR link.'}
             </p>
-            <button className="ink-btn ink-btn-crimson" onClick={hostOnlineRoom}>
-              Host Room
+            <button
+              className="ink-btn ink-btn-crimson"
+              onClick={() => hostOnlineRoom(onlineHostFormat)}
+            >
+              {onlineHostFormat === '2v2' ? 'Host 2v2 / Co-op Room' : 'Host Room'}
             </button>
             <div style={{ display: 'flex', gap: '0.45rem' }}>
               <input
@@ -196,15 +240,75 @@ export const LandingGrimoire: React.FC = () => {
               gap: '0.65rem',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Swords size={18} color="var(--el-wood)" />
-              <h2 style={{ fontSize: '1.22rem' }}>Solo &amp; Local</h2>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Swords size={18} color="var(--el-wood)" />
+                <h2 style={{ fontSize: '1.22rem' }}>Solo &amp; Local</h2>
+              </div>
+              <div style={{ display: 'inline-flex', border: '1.5px solid var(--ink-black)', borderRadius: 4, overflow: 'hidden' }}>
+                <button
+                  type="button"
+                  onClick={() => setLocalFormat('1v1')}
+                  style={{
+                    padding: '2px 8px',
+                    fontSize: '0.76rem',
+                    fontFamily: 'var(--font-display)',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: localFormat === '1v1' ? 'var(--ink-black)' : 'transparent',
+                    color: localFormat === '1v1' ? 'var(--paper-cream)' : 'var(--ink-black)',
+                  }}
+                >
+                  1v1 Pentagram
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLocalFormat('2v2')}
+                  style={{
+                    padding: '2px 8px',
+                    fontSize: '0.76rem',
+                    fontFamily: 'var(--font-display)',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: localFormat === '2v2' ? 'var(--wax-crimson)' : 'transparent',
+                    color: localFormat === '2v2' ? 'var(--paper-cream)' : 'var(--ink-black)',
+                  }}
+                >
+                  ⬡ 2v2 Hexagram
+                </button>
+              </div>
             </div>
 
+            {localFormat === '2v2' && (
+              <div className="marginalia" style={{ fontSize: '0.82rem', color: 'var(--ink-sepia)' }}>
+                Shared 6-point Hexagram (3 Ritual + 1 Summon per ally, 1 shared Land, alternating turns, Combat unlocks Round 2).
+              </div>
+            )}
+
             <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.5rem' }}>
+              {localFormat === '2v2' && (
+                <label style={{ fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, gridColumn: '1 / -1' }}>
+                  <span style={{ fontFamily: 'var(--font-display)', color: 'var(--ink-sepia)' }}>
+                    ALLY DECK (TEAM A)
+                  </span>
+                  <select
+                    className="ink-input"
+                    style={{ fontSize: '0.88rem', width: '100%', minWidth: 0, textOverflow: 'ellipsis' }}
+                    value={allyDeckId}
+                    onChange={(e) => setAllyDeckId(e.target.value)}
+                  >
+                    {decks.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
               <label style={{ fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
                 <span style={{ fontFamily: 'var(--font-display)', color: 'var(--ink-sepia)' }}>
-                  OPPONENT DECK
+                  {localFormat === '2v2' ? 'OPPONENTS DECK' : 'OPPONENT DECK'}
                 </span>
                 <select
                   className="ink-input"
@@ -236,29 +340,65 @@ export const LandingGrimoire: React.FC = () => {
               </label>
             </div>
 
-            <button
-              className="ink-btn ink-btn-primary"
-              onClick={() => startCpuMatch(selectedDeckId, p2DeckId, cpuDifficulty)}
-            >
-              <Bot size={16} /> Play Solo vs. CPU
-            </button>
+            {localFormat === '1v1' ? (
+              <>
+                <button
+                  className="ink-btn ink-btn-primary"
+                  onClick={() => startCpuMatch(selectedDeckId, p2DeckId, cpuDifficulty)}
+                >
+                  <Bot size={16} /> Play Solo vs. CPU
+                </button>
 
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button
-                className="ink-btn"
-                style={{ flex: 1, fontSize: '0.88rem' }}
-                onClick={() => startLocalMatch('hotseat', selectedDeckId, p2DeckId)}
-              >
-                Hotseat (2P)
-              </button>
-              <button
-                className="ink-btn ink-btn-ghost"
-                style={{ flex: 1, fontSize: '0.88rem' }}
-                onClick={() => startLocalMatch('solo', selectedDeckId, p2DeckId)}
-              >
-                Sandbox
-              </button>
-            </div>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    className="ink-btn"
+                    style={{ flex: 1, fontSize: '0.88rem' }}
+                    onClick={() => startLocalMatch('hotseat', selectedDeckId, p2DeckId)}
+                  >
+                    Hotseat (2P)
+                  </button>
+                  <button
+                    className="ink-btn ink-btn-ghost"
+                    style={{ flex: 1, fontSize: '0.88rem' }}
+                    onClick={() => startLocalMatch('solo', selectedDeckId, p2DeckId)}
+                  >
+                    Sandbox
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  className="ink-btn ink-btn-crimson"
+                  onClick={() =>
+                    start2v2CpuMatch([selectedDeckId, p2DeckId, allyDeckId, p2DeckId], cpuDifficulty)
+                  }
+                >
+                  <Bot size={16} /> Play 2v2 Hexagram vs. CPUs
+                </button>
+
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    className="ink-btn"
+                    style={{ flex: 1, fontSize: '0.88rem' }}
+                    onClick={() =>
+                      start2v2LocalMatch('hotseat', [selectedDeckId, p2DeckId, allyDeckId, p2DeckId])
+                    }
+                  >
+                    4P Hotseat
+                  </button>
+                  <button
+                    className="ink-btn ink-btn-ghost"
+                    style={{ flex: 1, fontSize: '0.88rem' }}
+                    onClick={() =>
+                      start2v2LocalMatch('solo', [selectedDeckId, p2DeckId, allyDeckId, p2DeckId])
+                    }
+                  >
+                    4P Sandbox
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
