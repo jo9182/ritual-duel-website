@@ -5,6 +5,7 @@ import {
   canActivateActionElement,
   computeSpiritAttackBreakdown,
   getActivePlayerId,
+  getAvailableAttackTraps,
   getAvailableBlockers,
   getEffectiveCardLevel,
   getEffectiveDissipation,
@@ -152,7 +153,22 @@ function choosePendingEffectOption(view: PlayerViewState, cpuId: PlayerId): Game
       if (prompt.kind === 'CURSE_ITEM_TARGET') {
         return !areAllies(view, cpuId, opt.ownerId) ? 20 + d.level : -30;
       }
-      if (prompt.kind === 'DISCARD_THEN_DREDGE' || prompt.kind === 'DISCARD_FOR_ELEMENT' || prompt.kind === 'TRIBUTE_HEAL_SUMMON') {
+      if (prompt.kind === 'DISCARD_FOR_ELEMENT') {
+        // Pick the card in hand whose element gives the best Wu Xing boost to our Summoned Spirit (or ally's!)
+        const cpuP = view.players[cpuId];
+        const allyId =
+          view.format === '2v2'
+            ? getTeamMemberIds(view, cpuId).find((id) => id !== cpuId) ?? null
+            : null;
+        const allyP = allyId ? view.players[allyId] : null;
+        const mySummon = cpuP?.summonZone && !isHiddenCard(cpuP.summonZone) ? cpuP.summonZone : null;
+        const allySummon = allyP?.summonZone && !isHiddenCard(allyP.summonZone) ? allyP.summonZone : null;
+        let wx = 0;
+        if (mySummon) wx += elementalModifierValue(d.element, 4, getEffectiveElement(cpuP, mySummon, 'summon', view));
+        if (allySummon && allyP) wx += elementalModifierValue(d.element, 4, getEffectiveElement(allyP, allySummon, 'summon', view));
+        return wx * 5 + (6 - d.level);
+      }
+      if (prompt.kind === 'DISCARD_THEN_DREDGE' || prompt.kind === 'TRIBUTE_HEAL_SUMMON') {
         // Prefer discarding/tributing lowest-level card
         return 10 - d.level * 2;
       }
@@ -189,7 +205,8 @@ function chooseBlockDecision(
 ): GameAction {
   const pending = view.pendingCombat!;
   const blockers = getAvailableBlockers(view, pending.attackerPlayerId, pending.targets);
-  if (blockers.length === 0) {
+  const attackTraps = getAvailableAttackTraps(view, pending.targets);
+  if (blockers.length === 0 && attackTraps.length === 0) {
     return { type: 'BLOCK_DECISION', acceptBlock: false };
   }
 
@@ -250,6 +267,58 @@ function chooseBlockDecision(
     if (score > bestScore) {
       bestScore = score;
       bestBlocker = b;
+    }
+  }
+
+  // Consider activating Sinister Table-Turn to redirect the attack into an enemy card or a Destruction Trap!
+  if (attackTraps.length > 0) {
+    const trap = attackTraps[0];
+    const oppIds = getOpponentIds(view, cpuId);
+    let bestRedirect: { ref: CombatTargetRef; score: number } | null = null;
+
+    // Option 1: Redirect onto an opposing Ritual card so the attacker destroys their own card!
+    for (const oid of oppIds) {
+      const op = view.players[oid];
+      op?.ritualZones.forEach((slot, idx) => {
+        if (!slot) return;
+        const sDef = !isHiddenCard(slot) ? CARD_BY_ID[slot.cardId] : null;
+        if (sDef?.id === 'false-gift') return; // Never clear a False Gift debuffing them
+        const sc = 18 + (sDef ? sDef.level * 2 : 3) + (unblockedIsLethalToTeam ? 90 : 0);
+        if (!bestRedirect || sc > bestRedirect.score) {
+          bestRedirect = {
+            ref: { playerId: oid, zone: 'ritual', slotIndex: idx, instanceId: slot.instanceId },
+            score: sc,
+          };
+        }
+      });
+    }
+
+    // Option 2: Redirect onto our own (or ally's) face-down Destruction Trap (Blackpowder / Possessed Pot / etc.)!
+    for (const tid of getTeamMemberIds(view, cpuId)) {
+      const tp = view.players[tid];
+      tp?.ritualZones.forEach((slot, idx) => {
+        if (!slot || isHiddenCard(slot) || slot.instanceId === trap.card.instanceId) return;
+        const sDef = CARD_BY_ID[slot.cardId];
+        if (!sDef) return;
+        if (!slot.faceUp && sDef.type === 'trap' && sDef.id !== 'sinister-table-turn') {
+          const sc = 22 + (unblockedIsLethalToTeam ? 90 : 0);
+          if (!bestRedirect || sc > bestRedirect.score) {
+            bestRedirect = {
+              ref: { playerId: tid, zone: 'ritual', slotIndex: idx, instanceId: slot.instanceId },
+              score: sc,
+            };
+          }
+        }
+      });
+    }
+
+    if (bestRedirect && (bestRedirect.score > bestScore || !bestBlocker)) {
+      return {
+        type: 'BLOCK_DECISION',
+        acceptBlock: false,
+        sinisterTrapInstanceId: trap.card.instanceId,
+        redirectTarget: bestRedirect.ref,
+      };
     }
   }
 
@@ -592,6 +661,70 @@ function chooseLayPhaseAction(
           slotIndex: fc.slotIndex,
           payload: { ownSlotIndex: ownSet, oppSlotIndex: oppSet },
         };
+      }
+    }
+
+    if (id === 'dyzamite') {
+      // Detonate Dyzamite if an opponent has a Spirit we can destroy (<= 5 FORT) or a major Summon threat!
+      const goodTargetExists = getOpponentIds(view, cpuId).some((oid) => {
+        const op = view.players[oid];
+        if (!op) return false;
+        const sc = op.summonZone && !isHiddenCard(op.summonZone) ? op.summonZone : null;
+        if (sc && (sc.currentFortitude <= 5 || (CARD_BY_ID[sc.cardId]?.level ?? 1) >= 3)) return true;
+        return op.ritualZones.some((s) => {
+          if (!s || isHiddenCard(s) || !s.faceUp) return false;
+          const sd = CARD_BY_ID[s.cardId];
+          return sd && sd.id !== 'false-gift' && sd.type === 'spirit' && s.currentFortitude <= 5;
+        });
+      });
+      if (goodTargetExists) {
+        return { type: 'USE_CARD_ABILITY', zone: fc.zone, slotIndex: fc.slotIndex };
+      }
+    }
+
+    if (id === 'abyssal-lure' && hand.length >= 2) {
+      const hasSpiritInAbyss = cpu.abyss.some((c) => CARD_BY_ID[c.cardId]?.type === 'spirit');
+      if (hasSpiritInAbyss) {
+        return { type: 'USE_CARD_ABILITY', zone: fc.zone, slotIndex: fc.slotIndex };
+      }
+    }
+
+    if (id === 'bath-of-blood' && summonCard) {
+      const sDef = CARD_BY_ID[summonCard.cardId];
+      const maxFort = sDef?.fortitude ?? 1;
+      const isDamagedVamp = sDef && cardHasLore(sDef, 'Vampire') && summonCard.currentFortitude <= maxFort - 3;
+      const hasCheapTribute = cpu.ritualZones.some(
+        (s) => s && !isHiddenCard(s) && CARD_BY_ID[s.cardId]?.type === 'spirit' && (CARD_BY_ID[s.cardId]?.level ?? 5) <= 2
+      );
+      if (isDamagedVamp && hasCheapTribute) {
+        return { type: 'USE_CARD_ABILITY', zone: fc.zone, slotIndex: fc.slotIndex };
+      }
+    }
+
+    if (id === 'the-grape-box' && teamHasSummon && hand.length >= 2) {
+      const curEl = getEffectiveElement(cpu, fc.card, fc.zone, view);
+      const curDelta = teamWuXingDelta(curEl, 4);
+      const betterInHand = hand.some((hc) => {
+        const hd = CARD_BY_ID[hc.cardId];
+        if (!hd || hd.element === 'none') return false;
+        return teamWuXingDelta(hd.element, 4) > curDelta + 2;
+      });
+      if (betterInHand) {
+        return { type: 'USE_CARD_ABILITY', zone: fc.zone, slotIndex: fc.slotIndex };
+      }
+    }
+
+    if (id === 'deep-one-harbinger') {
+      const hasFaceDownRitualSpirit = cpu.ritualZones.some(
+        (s, idx) =>
+          idx !== fc.slotIndex &&
+          s &&
+          !isHiddenCard(s) &&
+          !s.faceUp &&
+          CARD_BY_ID[s.cardId]?.type === 'spirit'
+      );
+      if (hasFaceDownRitualSpirit) {
+        return { type: 'USE_CARD_ABILITY', zone: fc.zone, slotIndex: fc.slotIndex };
       }
     }
   }
