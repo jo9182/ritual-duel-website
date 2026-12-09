@@ -279,10 +279,12 @@ function chooseBlockDecision(
     // Option 1: Redirect onto an opposing Ritual card so the attacker destroys their own card!
     for (const oid of oppIds) {
       const op = view.players[oid];
-      op?.ritualZones.forEach((slot, idx) => {
-        if (!slot) return;
+      if (!op) continue;
+      for (let idx = 0; idx < op.ritualZones.length; idx++) {
+        const slot = op.ritualZones[idx];
+        if (!slot) continue;
         const sDef = !isHiddenCard(slot) ? CARD_BY_ID[slot.cardId] : null;
-        if (sDef?.id === 'false-gift') return; // Never clear a False Gift debuffing them
+        if (sDef?.id === 'false-gift') continue; // Never clear a False Gift debuffing them
         const sc = 18 + (sDef ? sDef.level * 2 : 3) + (unblockedIsLethalToTeam ? 90 : 0);
         if (!bestRedirect || sc > bestRedirect.score) {
           bestRedirect = {
@@ -290,16 +292,18 @@ function chooseBlockDecision(
             score: sc,
           };
         }
-      });
+      }
     }
 
     // Option 2: Redirect onto our own (or ally's) face-down Destruction Trap (Blackpowder / Possessed Pot / etc.)!
     for (const tid of getTeamMemberIds(view, cpuId)) {
       const tp = view.players[tid];
-      tp?.ritualZones.forEach((slot, idx) => {
-        if (!slot || isHiddenCard(slot) || slot.instanceId === trap.card.instanceId) return;
+      if (!tp) continue;
+      for (let idx = 0; idx < tp.ritualZones.length; idx++) {
+        const slot = tp.ritualZones[idx];
+        if (!slot || isHiddenCard(slot) || slot.instanceId === trap.card.instanceId) continue;
         const sDef = CARD_BY_ID[slot.cardId];
-        if (!sDef) return;
+        if (!sDef) continue;
         if (!slot.faceUp && sDef.type === 'trap' && sDef.id !== 'sinister-table-turn') {
           const sc = 22 + (unblockedIsLethalToTeam ? 90 : 0);
           if (!bestRedirect || sc > bestRedirect.score) {
@@ -309,7 +313,7 @@ function chooseBlockDecision(
             };
           }
         }
-      });
+      }
     }
 
     if (bestRedirect && (bestRedirect.score > bestScore || !bestBlocker)) {
