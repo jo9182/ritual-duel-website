@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  Cloud,
+  CloudDownload,
   Copy,
   Download,
   FileSpreadsheet,
   ImagePlus,
   Plus,
   Printer,
+  RefreshCw,
   Save,
   Trash2,
   Upload,
@@ -23,6 +26,7 @@ import {
 } from '../data/cardLoader';
 import { KEYWORD_LIST } from '../data/keywords';
 import { CORE_ELEMENTS, ELEMENT_META } from '../engine/elements';
+import { listSharedCards, publishSharedCard, SharedCardEntry } from '../net/cloudApi';
 import { useGameStore } from '../store/gameStore';
 import { CardDefinition, CardKeyword, CardType, Element, KeywordId } from '../types/card';
 import { CardScale, RitualCard } from '../components/card/RitualCard';
@@ -113,6 +117,7 @@ function resizeImageToDataUrl(file: File, maxDim = 560): Promise<string> {
 export const CardForge: React.FC = () => {
   const {
     customCards,
+    playerName,
     forgeSeedCardId,
     saveCustomCard,
     deleteCustomCard,
@@ -127,6 +132,35 @@ export const CardForge: React.FC = () => {
   const [selectedKwVal, setSelectedKwVal] = useState('');
   const [importCode, setImportCode] = useState('');
   const [printOpen, setPrintOpen] = useState(false);
+  const [publishingCloud, setPublishingCloud] = useState(false);
+  const [showCloudCards, setShowCloudCards] = useState(false);
+  const [cloudCards, setCloudCards] = useState<SharedCardEntry[]>([]);
+  const [loadingCloudCards, setLoadingCloudCards] = useState(false);
+
+  const handlePublishCardToCloud = async () => {
+    setPublishingCloud(true);
+    try {
+      saveCustomCard(draft);
+      await publishSharedCard(draft, playerName);
+      pushToast(`Published "${draft.name}" to Cloudflare Cloud Library!`);
+      if (showCloudCards) {
+        setCloudCards(await listSharedCards());
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to publish card.', 'error');
+    } finally {
+      setPublishingCloud(false);
+    }
+  };
+
+  const loadCloudCards = async () => {
+    setLoadingCloudCards(true);
+    try {
+      setCloudCards(await listSharedCards());
+    } finally {
+      setLoadingCloudCards(false);
+    }
+  };
 
   // If opened via "Edit / Remix in Forge" from Card Inspector
   useEffect(() => {
@@ -733,6 +767,99 @@ export const CardForge: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {/* Community Cloud Card Library (Cloudflare D1) */}
+            <div
+              style={{
+                padding: '0.85rem',
+                background: 'rgba(255, 250, 238, 0.78)',
+                border: '1.5px solid var(--ink-iron)',
+                borderRadius: 4,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.86rem' }}>
+                  ☁️ CLOUD CARD LIBRARY
+                </strong>
+                <button
+                  type="button"
+                  className="ink-btn ink-btn-ghost"
+                  style={{ fontSize: '0.76rem', padding: '2px 7px' }}
+                  onClick={() => {
+                    const next = !showCloudCards;
+                    setShowCloudCards(next);
+                    if (next) loadCloudCards();
+                  }}
+                >
+                  <CloudDownload size={13} /> {showCloudCards ? 'Hide' : 'Browse'}
+                </button>
+              </div>
+              {showCloudCards && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="marginalia" style={{ fontSize: '0.78rem' }}>
+                      {cloudCards.length} published card(s)
+                    </span>
+                    <button
+                      type="button"
+                      className="ink-btn ink-btn-ghost"
+                      style={{ fontSize: '0.74rem', padding: '1px 6px' }}
+                      onClick={loadCloudCards}
+                    >
+                      <RefreshCw size={11} /> {loadingCloudCards ? '...' : 'Refresh'}
+                    </button>
+                  </div>
+                  {cloudCards.length === 0 ? (
+                    <div className="marginalia" style={{ fontSize: '0.82rem' }}>
+                      No cards published yet — hit &ldquo;Publish Card to Cloud Library&rdquo; above!
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 200, overflowY: 'auto' }}>
+                      {cloudCards.map((entry) => (
+                        <div
+                          key={entry.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                            padding: '4px 6px',
+                            borderBottom: '1px dotted var(--ink-hairline)',
+                            fontSize: '0.86rem',
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <strong style={{ color: ELEMENT_META[entry.card.element].color }}>
+                              L{entry.card.level}
+                            </strong>{' '}
+                            {entry.name}{' '}
+                            <span className="marginalia" style={{ fontSize: '0.75rem' }}>
+                              by {entry.author}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="ink-btn ink-btn-primary"
+                            style={{ fontSize: '0.72rem', padding: '2px 7px', flexShrink: 0 }}
+                            onClick={() => {
+                              saveCustomCard(entry.card);
+                              setDraft(structuredClone(entry.card));
+                              setLoreInput(entry.card.lore.join(', '));
+                              pushToast(`Imported "${entry.name}" into your Card Forge & Deck Builder!`);
+                            }}
+                          >
+                            Import
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </div>
 
           {/* RIGHT: Live Preview, Export & Saved Custom Cards */}
@@ -829,6 +956,15 @@ export const CardForge: React.FC = () => {
                   <Upload size={14} />
                 </button>
               </div>
+              <button
+                type="button"
+                className="ink-btn ink-btn-crimson"
+                style={{ width: '100%', fontSize: '0.84rem' }}
+                disabled={publishingCloud}
+                onClick={handlePublishCardToCloud}
+              >
+                <Cloud size={15} /> {publishingCloud ? 'Publishing...' : 'Publish Card to Cloud Library'}
+              </button>
             </div>
 
             {/* Saved Custom Cards List */}
@@ -898,6 +1034,99 @@ export const CardForge: React.FC = () => {
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+
+            {/* Community Cloud Card Library (Cloudflare D1) */}
+            <div
+              style={{
+                padding: '0.85rem',
+                background: 'rgba(255, 250, 238, 0.78)',
+                border: '1.5px solid var(--ink-iron)',
+                borderRadius: 4,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.86rem' }}>
+                  ☁️ CLOUD CARD LIBRARY
+                </strong>
+                <button
+                  type="button"
+                  className="ink-btn ink-btn-ghost"
+                  style={{ fontSize: '0.76rem', padding: '2px 7px' }}
+                  onClick={() => {
+                    const next = !showCloudCards;
+                    setShowCloudCards(next);
+                    if (next) loadCloudCards();
+                  }}
+                >
+                  <CloudDownload size={13} /> {showCloudCards ? 'Hide' : 'Browse'}
+                </button>
+              </div>
+              {showCloudCards && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="marginalia" style={{ fontSize: '0.78rem' }}>
+                      {cloudCards.length} published card(s)
+                    </span>
+                    <button
+                      type="button"
+                      className="ink-btn ink-btn-ghost"
+                      style={{ fontSize: '0.74rem', padding: '1px 6px' }}
+                      onClick={loadCloudCards}
+                    >
+                      <RefreshCw size={11} /> {loadingCloudCards ? '...' : 'Refresh'}
+                    </button>
+                  </div>
+                  {cloudCards.length === 0 ? (
+                    <div className="marginalia" style={{ fontSize: '0.82rem' }}>
+                      No cards published yet — hit &ldquo;Publish Card to Cloud Library&rdquo; above!
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 200, overflowY: 'auto' }}>
+                      {cloudCards.map((entry) => (
+                        <div
+                          key={entry.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                            padding: '4px 6px',
+                            borderBottom: '1px dotted var(--ink-hairline)',
+                            fontSize: '0.86rem',
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <strong style={{ color: ELEMENT_META[entry.card.element].color }}>
+                              L{entry.card.level}
+                            </strong>{' '}
+                            {entry.name}{' '}
+                            <span className="marginalia" style={{ fontSize: '0.75rem' }}>
+                              by {entry.author}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="ink-btn ink-btn-primary"
+                            style={{ fontSize: '0.72rem', padding: '2px 7px', flexShrink: 0 }}
+                            onClick={() => {
+                              saveCustomCard(entry.card);
+                              setDraft(structuredClone(entry.card));
+                              setLoreInput(entry.card.lore.join(', '));
+                              pushToast(`Imported "${entry.name}" into your Card Forge & Deck Builder!`);
+                            }}
+                          >
+                            Import
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>

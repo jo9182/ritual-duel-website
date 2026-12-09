@@ -1,15 +1,22 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Copy, Download, Hammer, Plus, Printer, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, Cloud, CloudDownload, Copy, Download, Hammer, Plus, Printer, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react';
 import {
   ALL_CARDS,
   CARD_BY_ID,
   decodeDeckCode,
   encodeDeckCode,
   expandDeckToCardIds,
+  getCustomCardsUsedInDeck,
   maxCopiesForLevel,
   validateDeck,
 } from '../data/cardLoader';
 import { CORE_ELEMENTS, ELEMENT_META } from '../engine/elements';
+import {
+  fetchSharedDeck,
+  listSharedDecks,
+  publishSharedDeck,
+  SharedDeckSummary,
+} from '../net/cloudApi';
 import { useGameStore } from '../store/gameStore';
 import { CardType, DeckList, Element } from '../types/card';
 import { RitualCard } from '../components/card/RitualCard';
@@ -21,9 +28,11 @@ export const DeckBuilder: React.FC = () => {
   const {
     decks,
     customCards,
+    playerName,
     selectedDeckId,
     setSelectedDeckId,
     saveDeck,
+    saveCustomCard,
     deleteDeck,
     resetPresetDecks,
     setRoute,
@@ -43,6 +52,11 @@ export const DeckBuilder: React.FC = () => {
   const [relaxedRules, setRelaxedRules] = useState(false);
   const [importCode, setImportCode] = useState('');
   const [showPrint, setShowPrint] = useState(false);
+  const [cloudSharing, setCloudSharing] = useState(false);
+  const [lastCloudCode, setLastCloudCode] = useState<string | null>(null);
+  const [showCommunity, setShowCommunity] = useState(false);
+  const [communityDecks, setCommunityDecks] = useState<SharedDeckSummary[]>([]);
+  const [loadingCommunity, setLoadingCommunity] = useState(false);
 
   const selectDeck = (deck: DeckList) => {
     setSelectedDeckId(deck.id);
@@ -114,22 +128,78 @@ export const DeckBuilder: React.FC = () => {
     }
   };
 
-  const handleImportCode = () => {
-    const decoded = decodeDeckCode(importCode);
-    if (!decoded) {
-      pushToast('Invalid deck code (must start with RD1-).', 'error');
+  const handleCloudShare = async () => {
+    setCloudSharing(true);
+    try {
+      const usedCustom = getCustomCardsUsedInDeck(cardsMap);
+      const { code, shareUrl } = await publishSharedDeck(
+        { id: activeDeck.id, name: deckName.trim() || 'Untitled Grimoire', cards: cardsMap, updatedAt: Date.now() },
+        playerName,
+        usedCustom
+      );
+      setLastCloudCode(code);
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        pushToast(`Published deck ${code} & copied share link!`);
+      } catch {
+        pushToast(`Published deck ${code}! Share code: ${code}`);
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Cloud share failed.', 'error');
+    } finally {
+      setCloudSharing(false);
+    }
+  };
+
+  const loadCommunityDecks = async () => {
+    setLoadingCommunity(true);
+    try {
+      const list = await listSharedDecks();
+      setCommunityDecks(list);
+    } finally {
+      setLoadingCommunity(false);
+    }
+  };
+
+  const handleImportCloudCode = async (rawCode: string) => {
+    const trimmed = rawCode.trim();
+    if (!trimmed) return;
+    if (trimmed.toUpperCase().startsWith('RD1-')) {
+      const decoded = decodeDeckCode(trimmed);
+      if (!decoded) {
+        pushToast('Invalid RD1- deck code.', 'error');
+        return;
+      }
+      const fresh: DeckList = {
+        id: `deck-${Date.now()}`,
+        name: decoded.name,
+        cards: decoded.cards,
+        updatedAt: Date.now(),
+      };
+      saveDeck(fresh);
+      selectDeck(fresh);
+      setImportCode('');
+      pushToast(`Imported deck "${decoded.name}"!`);
       return;
     }
-    const fresh: DeckList = {
-      id: `deck-${Date.now()}`,
-      name: decoded.name,
-      cards: decoded.cards,
-      updatedAt: Date.now(),
-    };
-    saveDeck(fresh);
-    selectDeck(fresh);
-    setImportCode('');
-    pushToast(`Imported deck "${decoded.name}"!`);
+    try {
+      const shared = await fetchSharedDeck(trimmed);
+      for (const c of shared.customCards ?? []) {
+        saveCustomCard(c);
+      }
+      const fresh: DeckList = {
+        id: `deck-${Date.now()}`,
+        name: `${shared.name} (${shared.code})`,
+        cards: shared.cards,
+        updatedAt: Date.now(),
+      };
+      saveDeck(fresh);
+      selectDeck(fresh);
+      setImportCode('');
+      pushToast(`Imported cloud deck "${shared.name}" by ${shared.author}!`);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Deck code not found.', 'error');
+    }
   };
 
   const deckEntries = Object.entries(cardsMap)
@@ -523,26 +593,115 @@ export const DeckBuilder: React.FC = () => {
               )}
             </div>
 
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
               <button className="ink-btn ink-btn-primary" style={{ flex: 1 }} onClick={handleSave}>
                 <Download size={15} /> Save Deck
               </button>
-              <button className="ink-btn" onClick={handleCopyCode} title="Copy shareable deck code">
-                <Copy size={15} /> Share
+              <button
+                className="ink-btn ink-btn-crimson"
+                disabled={cloudSharing || validation.totalCards === 0}
+                onClick={handleCloudShare}
+                title="Publish deck to Cloudflare D1 and copy short share link"
+              >
+                <Cloud size={15} /> {cloudSharing ? 'Sharing...' : 'Cloud Link'}
+              </button>
+              <button className="ink-btn" onClick={handleCopyCode} title="Copy offline RD1-... code">
+                <Copy size={15} />
               </button>
             </div>
+
+            {lastCloudCode && (
+              <div className="marginalia" style={{ fontSize: '0.82rem', color: 'var(--herb-green)', fontWeight: 700 }}>
+                ☁️ Shared Code: {lastCloudCode} (link copied!)
+              </div>
+            )}
 
             <div style={{ borderTop: '1px dashed var(--ink-hairline)', paddingTop: '0.6rem', display: 'flex', gap: 5 }}>
               <input
                 className="ink-input"
                 style={{ flex: 1, minWidth: 0, fontSize: '0.85rem' }}
-                placeholder="Paste RD1-... deck code"
+                placeholder="Cloud code (JINN-4821) or RD1-..."
                 value={importCode}
                 onChange={(e) => setImportCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleImportCloudCode(importCode);
+                }}
               />
-              <button className="ink-btn" style={{ padding: '0.35rem 0.65rem' }} onClick={handleImportCode}>
+              <button
+                className="ink-btn"
+                style={{ padding: '0.35rem 0.65rem' }}
+                onClick={() => handleImportCloudCode(importCode)}
+                title="Import Cloud or RD1 deck code"
+              >
                 <Upload size={14} />
               </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <button
+                type="button"
+                className="ink-btn ink-btn-ghost"
+                style={{ fontSize: '0.8rem', padding: '0.3rem 0.6rem' }}
+                onClick={() => {
+                  const next = !showCommunity;
+                  setShowCommunity(next);
+                  if (next) loadCommunityDecks();
+                }}
+              >
+                <CloudDownload size={14} /> {showCommunity ? 'Hide Community Decks' : 'Browse Cloud Decks'}
+              </button>
+              {showCommunity && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 165, overflowY: 'auto' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="marginalia" style={{ fontSize: '0.76rem' }}>
+                      Shared Decks ({communityDecks.length})
+                    </span>
+                    <button
+                      type="button"
+                      className="ink-btn ink-btn-ghost"
+                      style={{ fontSize: '0.72rem', padding: '1px 6px' }}
+                      onClick={loadCommunityDecks}
+                    >
+                      <RefreshCw size={11} /> {loadingCommunity ? '...' : 'Refresh'}
+                    </button>
+                  </div>
+                  {communityDecks.length === 0 ? (
+                    <span className="marginalia" style={{ fontSize: '0.78rem' }}>
+                      No shared cloud decks yet — hit Cloud Link to share yours!
+                    </span>
+                  ) : (
+                    communityDecks.map((d) => (
+                      <div
+                        key={d.code}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 6,
+                          padding: '3px 6px',
+                          border: '1px solid var(--ink-hairline)',
+                          borderRadius: 4,
+                          fontSize: '0.8rem',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <strong>{d.name}</strong>{' '}
+                          <span className="marginalia">
+                            by {d.author} ({d.cardCount})
+                          </span>
+                        </div>
+                        <button
+                          className="ink-btn ink-btn-primary"
+                          style={{ fontSize: '0.72rem', padding: '2px 7px', flexShrink: 0 }}
+                          onClick={() => handleImportCloudCode(d.code)}
+                        >
+                          Import
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

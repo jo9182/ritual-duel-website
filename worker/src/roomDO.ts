@@ -10,6 +10,7 @@ import { CardDefinition } from '../../src/types/card';
 import { LobbyDirectoryDO } from './lobbyDO';
 
 export interface Env {
+  DB: D1Database;
   RITUAL_ROOMS: DurableObjectNamespace<RitualRoomDO>;
   LOBBY_DIRECTORY: DurableObjectNamespace<LobbyDirectoryDO>;
 }

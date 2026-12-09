@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { fetchSharedDeck, parseDeckCodeFromHash } from './net/cloudApi';
 import { parseJoinCodeFromHash } from './net/protocol';
 import { useGameStore } from './store/gameStore';
 import { InkFilters } from './components/ink/InkFilters';
@@ -19,21 +20,47 @@ export const App: React.FC = () => {
     toasts,
     dismissToast,
     joinOnlineRoom,
+    saveDeck,
+    saveCustomCard,
+    setRoute,
+    pushToast,
   } = useGameStore();
 
-  // Auto-join if user opened a shared #join=ROOM-CODE link or scanned a QR seal
+  // Auto-join #join=ROOM-CODE or auto-import #deck=DECK-CODE from shared links / QR seals
   useEffect(() => {
     const handleHash = () => {
-      const code = parseJoinCodeFromHash();
-      if (code) {
-        joinOnlineRoom(code);
+      const joinCode = parseJoinCodeFromHash();
+      if (joinCode) {
+        joinOnlineRoom(joinCode);
         window.history.replaceState(null, '', window.location.pathname);
+        return;
+      }
+      const deckCode = parseDeckCodeFromHash();
+      if (deckCode) {
+        window.history.replaceState(null, '', window.location.pathname);
+        fetchSharedDeck(deckCode)
+          .then((shared) => {
+            for (const c of shared.customCards ?? []) {
+              saveCustomCard(c);
+            }
+            saveDeck({
+              id: `deck-${Date.now()}`,
+              name: `${shared.name} (${shared.code})`,
+              cards: shared.cards,
+              updatedAt: Date.now(),
+            });
+            setRoute('decks');
+            pushToast(`Imported shared deck "${shared.name}" by ${shared.author}!`);
+          })
+          .catch((err) => {
+            pushToast(err instanceof Error ? err.message : `Could not load deck ${deckCode}.`, 'error');
+          });
       }
     };
     handleHash();
     window.addEventListener('hashchange', handleHash);
     return () => window.removeEventListener('hashchange', handleHash);
-  }, [joinOnlineRoom]);
+  }, [joinOnlineRoom, saveDeck, saveCustomCard, setRoute, pushToast]);
 
   return (
     <>

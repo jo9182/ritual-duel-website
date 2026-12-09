@@ -9,6 +9,13 @@
       "enabled": true
     }
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ritual-duel-db",
+      "database_id": "e504bba9-51fe-441d-bb6a-a9ea5979da8d"
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {
