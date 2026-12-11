@@ -14,6 +14,7 @@ import {
   getOpponentIds,
   getRitualLevel,
   getTeamMemberIds,
+  hasFaceUpCardId,
   hasHealingNow,
   hasSwiftstrikeNow,
   isCombatUnlocked,
@@ -468,6 +469,15 @@ function handleFailedVampireRecall(state: GameState, playerId: PlayerId, card: C
   if (card.cardId !== 'failed-vampire') return;
   const player = state.players[playerId];
   const emptySlots: EffectChoiceOption[] = [];
+  if (player.summonZone === null) {
+    emptySlots.push({
+      instanceId: 'slot-summon',
+      cardId: card.cardId,
+      ownerId: playerId,
+      slotIndex: -1,
+      sublabel: 'Summon to Summon Zone',
+    });
+  }
   player.ritualZones.forEach((s, idx) => {
     if (s === null) {
       emptySlots.push({
@@ -489,7 +499,7 @@ function handleFailedVampireRecall(state: GameState, playerId: PlayerId, card: C
       keywordTag: 'Recall',
       title: 'Failed Vampire Recalled: Summon to Field?',
       description:
-        'Failed Vampire was Recalled! Choose an empty Ritual Zone to summon it face-up, or skip to keep it in your hand.',
+        'Failed Vampire was Recalled! Choose any empty zone on your field (Summon or Ritual) to summon it face-up, or skip to keep it in your hand.',
       options: emptySlots,
       allowSkip: true,
     });
@@ -593,6 +603,37 @@ function destroyFieldCard(
     }
   }
 
+  // Antediluvian Ooze: when sent to Cemetery, Call an NMB card with level <= time counters
+  if (def?.id === 'antediluvian-ooze') {
+    const timeCounters = card.counters.time ?? 0;
+    if (timeCounters > 0) {
+      const nmbOpts: EffectChoiceOption[] = owner.deck
+        .filter((c) => {
+          const d = CARD_BY_ID[c.cardId];
+          return d && cardHasLore(d, 'NMB') && d.level <= timeCounters;
+        })
+        .map((c) => ({
+          instanceId: c.instanceId,
+          cardId: c.cardId,
+          ownerId,
+          sublabel: `Lv.${CARD_BY_ID[c.cardId]?.level} NMB`,
+        }));
+      if (nmbOpts.length > 0) {
+        enqueueEffect(state, {
+          kind: 'CALL_CARD',
+          playerId: ownerId,
+          sourceCardId: def.id,
+          sourceCardName: def.name,
+          keywordTag: 'Call',
+          title: `Antediluvian Ooze (${timeCounters} Time): Call an NMB!`,
+          description: `Choose an NMB card of Level ${timeCounters} or lower from your deck to Call to your hand.`,
+          options: nmbOpts,
+          allowSkip: true,
+        });
+      }
+    }
+  }
+
   // Trigger Trap on destruction (ALL traps trigger on destruction!)
   if (def?.type === 'trap') {
     resolveTrapOnDestruction(state, ownerId, card, def, killer);
@@ -690,6 +731,43 @@ function resolveTrapOnDestruction(
 ): void {
   const owner = state.players[trapOwnerId];
   addLog(state, `🪤 TRAP TRIGGERED: ${def.name}!`, 'effect');
+
+  if (def.id === 'table-flip') {
+    addLog(state, `Table flip! Every card on the field is destroyed!`, 'effect');
+    for (const pid of state.turnOrder) {
+      const p = state.players[pid];
+      if (p.summonZone) {
+        const sc = p.summonZone;
+        p.summonZone = null;
+        resetCardForGrave(sc);
+        p.cemetery.push(sc);
+      }
+      p.ritualZones.forEach((slot, idx) => {
+        if (slot) {
+          p.ritualZones[idx] = null;
+          resetCardForGrave(slot);
+          p.cemetery.push(slot);
+        }
+      });
+      if (p.landZone) {
+        const lc = p.landZone;
+        p.landZone = null;
+        resetCardForGrave(lc);
+        p.cemetery.push(lc);
+      }
+    }
+    if (state.teams) {
+      for (const tid of ['teamA', 'teamB'] as const) {
+        const tl = state.teams[tid].landZone;
+        if (tl) {
+          state.teams[tid].landZone = null;
+          resetCardForGrave(tl);
+          state.players[tl.ownerId]?.cemetery.push(tl);
+        }
+      }
+    }
+    return;
+  }
 
   if (def.id === 'blackpowder-trap' && killer) {
     const kPlayer = state.players[killer.playerId];
@@ -1158,6 +1236,24 @@ function resolveOnEnterEffects(
     }
   }
 
+  if (def.id === 'offering') {
+    const myIdx = player.ritualZones.findIndex((s) => s?.instanceId === card.instanceId);
+    if (myIdx >= 0) {
+      const adj = [myIdx - 1, myIdx + 1].filter(
+        (idx) => idx >= 0 && idx < player.ritualZones.length && player.ritualZones[idx] === null
+      );
+      for (const slotIdx of adj) {
+        const tok = createCardInstance(playerId, 'offering-token', state.seq * 10 + slotIdx);
+        tok.faceUp = true;
+        tok.enteredFieldOnTurn = state.turnNumber;
+        player.ritualZones[slotIdx] = tok;
+      }
+      if (adj.length > 0) {
+        addLog(state, `Offering spawns ${adj.length} Wood Offering Token(s) in adjacent Ritual Zone(s)!`, 'effect');
+      }
+    }
+  }
+
   if (def.id === 'edge-of-the-abyss') {
     const top = player.deck.shift();
     if (top) {
@@ -1437,11 +1533,34 @@ function runRestorationPhase(state: GameState, activeId: PlayerId): void {
       if (cardHasKeyword(def, 'Unhealable')) continue;
       const hasHealing = hasHealingNow(p, def, state);
       if (isOwner || hasHealing) {
-        const maxFort = (def.fortitude ?? 0) + (c.counters.fortMod ?? 0);
+        const blessingBonus =
+          cardHasLore(def, 'Vampire') && hasFaceUpCardId(p, 'the-crimson-night-s-blessing', state) ? 2 : 0;
+        const maxFort = (def.fortitude ?? 0) + (c.counters.fortMod ?? 0) + blessingBonus;
         if (c.currentFortitude < maxFort) {
           c.currentFortitude = maxFort;
           addLog(state, `${def.name}'s fortitude is restored to ${maxFort}.`, 'phase');
         }
+      }
+    }
+
+    // Antediluvian Ooze: add 1 time counter during owner's Restoration Phase
+    if (isOwner) {
+      for (const slot of p.ritualZones) {
+        if (slot && slot.faceUp && slot.cardId === 'antediluvian-ooze') {
+          slot.counters.time = (slot.counters.time ?? 0) + 1;
+          addLog(state, `Antediluvian Ooze gains a Time counter (now ${slot.counters.time}).`, 'effect');
+        }
+      }
+      // The Crimson Night's blessing: mill top card of deck to Cemetery during owner's Restoration Phase
+      if (hasFaceUpCardId(p, 'the-crimson-night-s-blessing', state) && p.deck.length > 0) {
+        const milled = p.deck.shift()!;
+        resetCardForGrave(milled);
+        p.cemetery.push(milled);
+        addLog(
+          state,
+          `The Crimson Night's blessing sends ${CARD_BY_ID[milled.cardId]?.name ?? 'a card'} from ${p.name}'s deck to the Cemetery.`,
+          'effect'
+        );
       }
     }
 
@@ -1514,6 +1633,12 @@ function runEndPhase(state: GameState, activeId: PlayerId): void {
     if (slot && slot.faceUp && slot.cardId === 'jump-em') {
       addLog(state, `Jump'em expires and is destroyed during the End Phase.`, 'effect');
       destroyFieldCard(state, activeId, slot, 'ritual', idx);
+    } else if (slot && slot.faceUp && slot.cardId === 'offering') {
+      addLog(state, `Offering is destroyed during the End Phase.`, 'effect');
+      destroyFieldCard(state, activeId, slot, 'ritual', idx);
+    } else if (slot && slot.cardId === 'offering-token') {
+      player.ritualZones[idx] = null;
+      addLog(state, `Offering Token in Ritual Zone ${idx + 1} is Tributed during the End Phase.`, 'effect');
     }
   });
 
@@ -1821,17 +1946,26 @@ export function applyGameAction(
         }
       } else if (prompt.kind === 'RECALL_SUMMON' && prompt.sourceInstanceId && opt.slotIndex !== undefined) {
         const handIdx = chooser.hand.findIndex((c) => c.instanceId === prompt.sourceInstanceId);
-        if (handIdx >= 0 && chooser.ritualZones[opt.slotIndex] === null) {
-          const card = chooser.hand.splice(handIdx, 1)[0];
-          card.faceUp = true;
-          card.enteredFieldOnTurn = state.turnNumber;
-          card.currentFortitude = CARD_BY_ID[card.cardId]?.fortitude ?? 1;
-          chooser.ritualZones[opt.slotIndex] = card;
-          addLog(
-            state,
-            `Failed Vampire summons itself face-up into Ritual Zone ${opt.slotIndex + 1}!`,
-            'effect'
-          );
+        if (handIdx >= 0) {
+          if (opt.slotIndex === -1 && chooser.summonZone === null) {
+            const card = chooser.hand.splice(handIdx, 1)[0];
+            card.faceUp = true;
+            card.enteredFieldOnTurn = state.turnNumber;
+            card.currentFortitude = CARD_BY_ID[card.cardId]?.fortitude ?? 1;
+            chooser.summonZone = card;
+            addLog(state, `Failed Vampire summons itself face-up into the Summon Zone!`, 'effect');
+          } else if (opt.slotIndex >= 0 && chooser.ritualZones[opt.slotIndex] === null) {
+            const card = chooser.hand.splice(handIdx, 1)[0];
+            card.faceUp = true;
+            card.enteredFieldOnTurn = state.turnNumber;
+            card.currentFortitude = CARD_BY_ID[card.cardId]?.fortitude ?? 1;
+            chooser.ritualZones[opt.slotIndex] = card;
+            addLog(
+              state,
+              `Failed Vampire summons itself face-up into Ritual Zone ${opt.slotIndex + 1}!`,
+              'effect'
+            );
+          }
         }
       } else if (prompt.kind === 'SCRY_PEEK' && opt.slotIndex !== undefined) {
         const targetOwner = state.players[opt.ownerId];
@@ -2976,6 +3110,32 @@ export function applyGameAction(
         return { state };
       }
 
+      if (def.id === 'beastial-tempo') {
+        if (player.fortitude <= 1) {
+          return { state: prevState, error: 'You need at least 2 Fortitude to pay 1 Fortitude for Beastial tempo.' };
+        }
+        player.fortitude -= 1;
+        card.usedAbilityThisTurn = true;
+        let cleared = 0;
+        const allField = [player.summonZone, ...player.ritualZones].filter(
+          (c): c is CardInstance => c !== null && c.faceUp
+        );
+        for (const c of allField) {
+          const d = CARD_BY_ID[c.cardId];
+          if (d && cardHasLore(d, 'NMB') && c.enteredFieldOnTurn === state.turnNumber) {
+            c.enteredFieldOnTurn = state.turnNumber - 1;
+            cleared++;
+          }
+        }
+        addLog(
+          state,
+          `Beastial tempo: ${player.name} pays 1 Fortitude and removes Fatigue from ${cleared} NMB card(s)!`,
+          'effect'
+        );
+        checkWinConditions(state);
+        return { state };
+      }
+
       if (def.id === 'recast') {
         card.usedAbilityThisTurn = true;
         resolveOnEnterEffects(state, activeId, card);
@@ -3123,6 +3283,9 @@ function applyOverrideAction(
         `[Table Override by ${actorName}] Moved ${def?.name ?? card.cardId} from ${removed.fromZone} → ${action.toZone}.`,
         'override'
       );
+      if (removed.fromZone === 'cemetery' && action.toZone === 'hand') {
+        handleFailedVampireRecall(state, action.ownerId, card);
+      }
       return { state };
     }
 

@@ -424,6 +424,7 @@ export const DuelTable: React.FC = () => {
     'the-grape-box',
     'bath-of-blood',
     'recast',
+    'beastial-tempo',
   ]);
 
   const canAdvance =

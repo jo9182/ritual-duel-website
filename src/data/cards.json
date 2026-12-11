@@ -421,6 +421,17 @@
     "hidden": true
   },
   {
+    "id": "offering-token",
+    "name": "Offering Token",
+    "type": "magic",
+    "level": 1,
+    "element": "wood",
+    "keywords": [{ "id": "Tribute" }],
+    "effectText": "This card is Tributed during the End Phase.",
+    "lore": ["Token", "Item"],
+    "hidden": true
+  },
+  {
     "id": "spring-grass-field",
     "name": "Spring-Grass Field",
     "type": "magic",

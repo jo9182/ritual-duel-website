@@ -280,7 +280,7 @@ export function getEffectiveDissipation(
   return maxDiss;
 }
 
-/** Whether a spirit has Healing right now (native Healing or Truth of the Beasts for NMB spirits) */
+/** Whether a spirit has Healing right now (native Healing, Truth of the Beasts for NMB, or The Crimson Night's blessing for Vampires) */
 export function hasHealingNow(
   player: PlayerState | SanitizedPlayerState,
   def: CardDefinition,
@@ -288,6 +288,7 @@ export function hasHealingNow(
 ): boolean {
   if (cardHasKeyword(def, 'Healing')) return true;
   if (cardHasLore(def, 'NMB') && hasFaceUpCardId(player, 'truth-of-the-beasts', state)) return true;
+  if (cardHasLore(def, 'Vampire') && hasFaceUpCardId(player, 'the-crimson-night-s-blessing', state)) return true;
   return false;
 }
 
@@ -605,12 +606,20 @@ export function getLegalAttackTargets(
   const revengeTargets: CombatTargetRef[] = [];
   const enemyIds = getOpponentIds(state, attackerPlayerId);
 
-  // Protective Candle: in 2v2 protects the ENTIRE opposing Hexagram (in 1v1 protects that opponent)
+  // Protective Candle & elemental variants (protective-salt, metal-talismen, rosemary, sacred-stream-water):
+  // Opponent may only target these face-up taunt items for attack.
+  const PROTECTIVE_TAUNT_IDS = new Set([
+    'protective-candle',
+    'protective-salt',
+    'metal-talismen',
+    'rosemary',
+    'sacred-stream-water',
+  ]);
   const hexCandleTargets: CombatTargetRef[] = [];
   for (const oppId of enemyIds) {
     const opp = state.players[oppId];
     opp.ritualZones.forEach((slot, idx) => {
-      if (slot && !isHiddenCard(slot) && slot.faceUp && slot.cardId === 'protective-candle') {
+      if (slot && !isHiddenCard(slot) && slot.faceUp && PROTECTIVE_TAUNT_IDS.has(slot.cardId)) {
         hexCandleTargets.push({
           playerId: oppId,
           zone: 'ritual',
