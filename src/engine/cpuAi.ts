@@ -305,6 +305,8 @@ function chooseBlockDecision(
         const sDef = CARD_BY_ID[slot.cardId];
         if (!sDef) continue;
         if (!slot.faceUp && sDef.type === 'trap' && sDef.id !== 'sinister-table-turn') {
+          // Only redirect into Table flip when losing/threatened, not when we control the board
+          if (sDef.id === 'table-flip' && !unblockedIsLethalToTeam) continue;
           const sc = 22 + (unblockedIsLethalToTeam ? 90 : 0);
           if (!bestRedirect || sc > bestRedirect.score) {
             bestRedirect = {
@@ -714,6 +716,13 @@ function chooseLayPhaseAction(
         return teamWuXingDelta(hd.element, 4) > curDelta + 2;
       });
       if (betterInHand) {
+        return { type: 'USE_CARD_ABILITY', zone: fc.zone, slotIndex: fc.slotIndex };
+      }
+    }
+
+    if (id === 'beastial-tempo' && cpu.fortitude > 4 && summonCard) {
+      const sDef = CARD_BY_ID[summonCard.cardId];
+      if (sDef && cardHasLore(sDef, 'NMB') && summonCard.enteredFieldOnTurn === view.turnNumber) {
         return { type: 'USE_CARD_ABILITY', zone: fc.zone, slotIndex: fc.slotIndex };
       }
     }
