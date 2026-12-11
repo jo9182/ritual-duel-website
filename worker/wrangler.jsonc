@@ -19,6 +19,9 @@
       "database_id": "e504bba9-51fe-441d-bb6a-a9ea5979da8d"
     }
   ],
+  // R2 is not enabled on the account yet. Once enabled, run
+  // `npx wrangler r2 bucket create ritual-duel-art` and uncomment:
+  // "r2_buckets": [{ "binding": "ART_BUCKET", "bucket_name": "ritual-duel-art" }],
   "durable_objects": {
     "bindings": [
       {

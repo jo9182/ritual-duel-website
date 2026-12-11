@@ -1,5 +1,6 @@
 import React from 'react';
-import { RefreshCw, Settings, Volume2, X } from 'lucide-react';
+import { Lock, RefreshCw, Settings, Unlock, Volume2, X } from 'lucide-react';
+import { lockCreatorMode, useCreatorPasscode, verifyCreatorPasscode } from '../../net/creatorApi';
 import { playTableSfx, SfxKind } from '../../audio/tableSfx';
 import { useGameStore } from '../../store/gameStore';
 import { CardStyleToggle } from '../card/CardStyleToggle';
@@ -17,6 +18,23 @@ export const SettingsModal: React.FC = () => {
     syncingOfficialCards,
     syncOfficialSheetNow,
   } = useGameStore();
+
+  const creatorCode = useCreatorPasscode();
+  const [passInput, setPassInput] = React.useState('');
+  const [passState, setPassState] = React.useState<'idle' | 'checking' | 'invalid' | 'error'>('idle');
+  const unlocked = Boolean(creatorCode);
+
+  const handleUnlock = async () => {
+    if (!passInput.trim()) return;
+    setPassState('checking');
+    try {
+      const ok = await verifyCreatorPasscode(passInput.trim());
+      setPassState(ok ? 'idle' : 'invalid');
+      if (ok) setPassInput('');
+    } catch {
+      setPassState('error');
+    }
+  };
 
   if (!settingsOpen) return null;
 
@@ -189,6 +207,98 @@ export const SettingsModal: React.FC = () => {
           <span style={{ fontSize: '0.84rem', color: 'var(--ink-sepia)' }}>
             Pulls the latest card stats, wording, and new cards straight from Jonah&apos;s Google Sheet into Cloudflare D1 for all players.
           </span>
+        </div>
+
+        {/* Creator Mode (passcode locked) */}
+        <div
+          style={{
+            padding: '0.8rem',
+            background: 'rgba(255, 250, 238, 0.72)',
+            border: '1.5px solid var(--ink-iron)',
+            borderRadius: 4,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.85rem' }}>CREATOR MODE</strong>
+            {unlocked && (
+              <span
+                style={{
+                  fontFamily: 'var(--font-display)',
+                  fontSize: '0.74rem',
+                  color: 'var(--wax-crimson)',
+                  border: '1.5px solid var(--wax-crimson)',
+                  borderRadius: 3,
+                  padding: '1px 7px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <Unlock size={12} /> Unlocked
+              </span>
+            )}
+          </div>
+          {unlocked ? (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <span className="marginalia" style={{ fontSize: '0.84rem' }}>
+                Card Forge can publish official cards and art for all players.
+              </span>
+              <button
+                type="button"
+                className="ink-btn"
+                style={{ fontSize: '0.82rem', padding: '0.32rem 0.75rem' }}
+                onClick={() => {
+                  lockCreatorMode();
+                  setPassState('idle');
+                }}
+              >
+                <Lock size={14} /> Lock / Sign Out
+              </button>
+            </div>
+          ) : (
+            <>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  className="ink-input"
+                  type="password"
+                  value={passInput}
+                  onChange={(e) => {
+                    setPassInput(e.target.value);
+                    setPassState('idle');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleUnlock();
+                  }}
+                  placeholder="Creator passcode"
+                  autoComplete="off"
+                  style={{ flex: 1 }}
+                />
+                <button
+                  type="button"
+                  className="ink-btn ink-btn-primary"
+                  style={{ fontSize: '0.82rem', padding: '0.32rem 0.75rem' }}
+                  disabled={passState === 'checking' || !passInput.trim()}
+                  onClick={() => void handleUnlock()}
+                >
+                  <Unlock size={14} /> {passState === 'checking' ? 'Checking...' : 'Unlock'}
+                </button>
+              </div>
+              {passState === 'invalid' && (
+                <span style={{ fontSize: '0.84rem', color: 'var(--wax-crimson)' }}>Invalid passcode.</span>
+              )}
+              {passState === 'error' && (
+                <span style={{ fontSize: '0.84rem', color: 'var(--wax-crimson)' }}>
+                  Could not reach the server. Try again.
+                </span>
+              )}
+              <span style={{ fontSize: '0.84rem', color: 'var(--ink-sepia)' }}>
+                For Jonah only. Unlocks official card publishing and art uploads in the Card Forge.
+              </span>
+            </>
+          )}
         </div>
 
         {/* Woods Wizard Flavor & Visual Touches */}

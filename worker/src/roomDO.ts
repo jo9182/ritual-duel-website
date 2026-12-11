@@ -13,6 +13,10 @@ export interface Env {
   DB: D1Database;
   RITUAL_ROOMS: DurableObjectNamespace<RitualRoomDO>;
   LOBBY_DIRECTORY: DurableObjectNamespace<LobbyDirectoryDO>;
+  /** Secret passcode unlocking Creator Mode endpoints. */
+  CREATOR_PASSCODE?: string;
+  /** Optional R2 bucket for full-res card art (D1 fallback when unbound). */
+  ART_BUCKET?: R2Bucket;
 }
 
 interface StoredPlayerDeck {

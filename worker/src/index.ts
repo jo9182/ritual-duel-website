@@ -8,9 +8,80 @@ export { LobbyDirectoryDO, RitualRoomDO };
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Creator-Passcode, X-Card-Id',
 };
+
+const ART_TYPES: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+};
+const ART_MAX_BYTES = 5 * 1024 * 1024;
+/** D1 rows max out near 2 MB, so the fallback store is smaller than R2. */
+const ART_D1_MAX_BYTES = 1_500_000;
+
+/** Constant-time string comparison (no early exit on first mismatch). */
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+function isCreator(request: Request, env: Env): boolean {
+  const secret = env.CREATOR_PASSCODE;
+  if (!secret) return false;
+  return timingSafeEqualStr(request.headers.get('X-Creator-Passcode') ?? '', secret);
+}
+
+function unauthorized(): Response {
+  return Response.json({ error: 'Invalid creator passcode.' }, { status: 401, headers: CORS_HEADERS });
+}
+
+interface OverrideRow {
+  id: string;
+  card_json: string;
+  art_url: string | null;
+}
+
+/** Layers creator overrides on top of the synced sheet cards. */
+function mergeOverrides(base: Record<string, unknown>[], rows: OverrideRow[]): Record<string, unknown>[] {
+  const out = [...base];
+  for (const row of rows) {
+    let card: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(row.card_json) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && typeof parsed.id === 'string') card = parsed;
+    } catch {
+      // art-only override
+    }
+    const idx = out.findIndex((c) => c.id === row.id);
+    let merged: Record<string, unknown> | null = card ?? (idx >= 0 ? { ...out[idx] } : null);
+    if (!merged) continue;
+    if (row.art_url) {
+      const prevArt = (merged.art ?? {}) as Record<string, unknown>;
+      merged = {
+        ...merged,
+        art: {
+          focalX: prevArt.focalX,
+          focalY: prevArt.focalY,
+          zoom: prevArt.zoom,
+          filename: typeof prevArt.filename === 'string' && prevArt.filename ? prevArt.filename : 'creator-art',
+          dataUrl: row.art_url,
+        },
+      };
+    }
+    if (idx >= 0) out[idx] = merged;
+    else out.push(merged);
+  }
+  return out;
+}
 
 const DECK_WORDS = ['JINN', 'BEAST', 'PYRE', 'MOSS', 'ABYSS', 'RUNE', 'HEX', 'SEAL', 'INK', 'FANG'];
 
@@ -118,14 +189,179 @@ export default {
           { headers: CORS_HEADERS }
         );
       }
+      let overrides: OverrideRow[] = [];
+      try {
+        const res = await env.DB.prepare(
+          `SELECT id, card_json, art_url FROM creator_card_overrides`
+        ).all<OverrideRow>();
+        overrides = res.results ?? [];
+      } catch {
+        // Migration 0004 not applied yet: serve the plain sheet list
+      }
+      const cards = mergeOverrides(JSON.parse(row.cards_json) as Record<string, unknown>[], overrides);
       return Response.json(
         {
-          cards: JSON.parse(row.cards_json),
+          cards,
           syncedAt: row.synced_at,
-          cardCount: row.card_count,
+          cardCount: cards.length,
+          overrideCount: overrides.length,
         },
         { headers: CORS_HEADERS }
       );
+    }
+
+    // ---- CREATOR MODE (passcode protected) ----
+    if (url.pathname === '/api/creator/verify' && request.method === 'POST') {
+      if (!isCreator(request, env)) return unauthorized();
+      return Response.json({ ok: true, r2: Boolean(env.ART_BUCKET) }, { headers: CORS_HEADERS });
+    }
+
+    if (url.pathname === '/api/creator/cards' && request.method === 'POST') {
+      if (!isCreator(request, env)) return unauthorized();
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return Response.json({ error: 'Invalid JSON payload.' }, { status: 400, headers: CORS_HEADERS });
+      }
+      const rawList: unknown[] = Array.isArray(body)
+        ? body
+        : Array.isArray((body as { cards?: unknown[] })?.cards)
+          ? (body as { cards: unknown[] }).cards
+          : [(body as { card?: unknown })?.card ?? body];
+      if (rawList.length === 0 || rawList.length > 100) {
+        return Response.json({ error: 'Send between 1 and 100 cards.' }, { status: 400, headers: CORS_HEADERS });
+      }
+      const now = Date.now();
+      const stmts: D1PreparedStatement[] = [];
+      const savedIds: string[] = [];
+      for (const raw of rawList) {
+        const entry = raw as { id?: unknown; artUrl?: unknown; name?: unknown };
+        // Art-only entry: { id, artUrl } for an existing official card
+        if (entry && typeof entry.id === 'string' && typeof entry.artUrl === 'string' && entry.name === undefined) {
+          if (!/^https:\/\//.test(entry.artUrl)) {
+            return Response.json({ error: 'artUrl must be https.' }, { status: 400, headers: CORS_HEADERS });
+          }
+          stmts.push(
+            env.DB.prepare(
+              `INSERT INTO creator_card_overrides (id, card_json, art_url, updated_at)
+               VALUES (?1, '{}', ?2, ?3)
+               ON CONFLICT(id) DO UPDATE SET art_url = ?2, updated_at = ?3`
+            ).bind(entry.id, entry.artUrl, now)
+          );
+          savedIds.push(entry.id);
+          continue;
+        }
+        const parsed = CardDefinitionSchema.safeParse(raw);
+        if (!parsed.success) {
+          return Response.json({ error: 'Invalid card definition.' }, { status: 400, headers: CORS_HEADERS });
+        }
+        const card = { ...parsed.data, isCustom: undefined };
+        const artUrl = card.art?.dataUrl && /^https:\/\//.test(card.art.dataUrl) ? card.art.dataUrl : null;
+        if (card.art?.dataUrl && !artUrl) {
+          // Never store big base64 art in D1; require an uploaded URL
+          card.art = { ...card.art, dataUrl: undefined };
+        }
+        const json = JSON.stringify(card);
+        if (json.length > 100_000) {
+          return Response.json({ error: 'Card is too large.' }, { status: 413, headers: CORS_HEADERS });
+        }
+        stmts.push(
+          env.DB.prepare(
+            `INSERT OR REPLACE INTO creator_card_overrides (id, card_json, art_url, updated_at)
+             VALUES (?, ?, ?, ?)`
+          ).bind(card.id, json, artUrl, now)
+        );
+        savedIds.push(card.id);
+      }
+      await env.DB.batch(stmts);
+      return Response.json({ ok: true, savedIds, updatedAt: now }, { headers: CORS_HEADERS });
+    }
+
+    const creatorCardMatch = url.pathname.match(/^\/api\/creator\/cards\/([^/]+)$/);
+    if (creatorCardMatch && request.method === 'DELETE') {
+      if (!isCreator(request, env)) return unauthorized();
+      const id = decodeURIComponent(creatorCardMatch[1]);
+      await env.DB.prepare(`DELETE FROM creator_card_overrides WHERE id = ?`).bind(id).run();
+      return Response.json({ ok: true, id }, { headers: CORS_HEADERS });
+    }
+
+    if (url.pathname === '/api/creator/art' && request.method === 'POST') {
+      if (!isCreator(request, env)) return unauthorized();
+      let bytes: ArrayBuffer;
+      let contentType = (request.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
+      let cardId = request.headers.get('X-Card-Id') ?? url.searchParams.get('cardId') ?? '';
+      if (contentType === 'multipart/form-data') {
+        const form = await request.formData();
+        const file = form.get('file') ?? form.get('image');
+        if (!file || typeof file === 'string') {
+          return Response.json({ error: 'Missing image file.' }, { status: 400, headers: CORS_HEADERS });
+        }
+        const f = file as File;
+        contentType = f.type.toLowerCase();
+        bytes = await f.arrayBuffer();
+        const idField = form.get('cardId');
+        if (typeof idField === 'string' && idField) cardId = idField;
+      } else {
+        bytes = await request.arrayBuffer();
+      }
+      const ext = ART_TYPES[contentType];
+      if (!ext) {
+        return Response.json(
+          { error: 'Only PNG, JPEG, or WebP images are allowed.' },
+          { status: 415, headers: CORS_HEADERS }
+        );
+      }
+      if (bytes.byteLength === 0 || bytes.byteLength > ART_MAX_BYTES) {
+        return Response.json({ error: 'Image must be between 1 byte and 5 MB.' }, { status: 413, headers: CORS_HEADERS });
+      }
+      const safeId = cardId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'card';
+      const key = `cards/${safeId}-${Date.now()}.${ext}`;
+      if (env.ART_BUCKET) {
+        await env.ART_BUCKET.put(key, bytes, { httpMetadata: { contentType } });
+      } else {
+        if (bytes.byteLength > ART_D1_MAX_BYTES) {
+          return Response.json(
+            { error: 'Image too large for D1 fallback storage (max 1.5 MB until R2 is enabled).' },
+            { status: 413, headers: CORS_HEADERS }
+          );
+        }
+        await env.DB.prepare(
+          `INSERT OR REPLACE INTO creator_art (key, content_type, data, created_at) VALUES (?, ?, ?, ?)`
+        )
+          .bind(key, contentType, bytes, Date.now())
+          .run();
+      }
+      return Response.json(
+        { key, url: `${url.origin}/api/art/${key}`, storage: env.ART_BUCKET ? 'r2' : 'd1' },
+        { status: 201, headers: CORS_HEADERS }
+      );
+    }
+
+    if (url.pathname.startsWith('/api/art/') && request.method === 'GET') {
+      const key = decodeURIComponent(url.pathname.slice('/api/art/'.length));
+      if (!key || key.includes('..')) {
+        return new Response('Not Found', { status: 404, headers: CORS_HEADERS });
+      }
+      const artHeaders = (type: string): Record<string, string> => ({
+        ...CORS_HEADERS,
+        'Content-Type': type,
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      });
+      if (env.ART_BUCKET) {
+        const obj = await env.ART_BUCKET.get(key);
+        if (obj) {
+          return new Response(obj.body, {
+            headers: { ...artHeaders(obj.httpMetadata?.contentType ?? 'application/octet-stream'), ETag: obj.httpEtag },
+          });
+        }
+      }
+      const row = await env.DB.prepare(`SELECT content_type, data FROM creator_art WHERE key = ?`)
+        .bind(key)
+        .first<{ content_type: string; data: ArrayBuffer | number[] }>();
+      if (!row) return new Response('Not Found', { status: 404, headers: CORS_HEADERS });
+      const data = Array.isArray(row.data) ? new Uint8Array(row.data) : row.data;
+      return new Response(data, { headers: artHeaders(row.content_type) });
     }
 
     if (url.pathname === '/api/official-cards/sync' && request.method === 'POST') {

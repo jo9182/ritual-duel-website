@@ -28,6 +28,8 @@ import { KEYWORD_LIST } from '../data/keywords';
 import { CORE_ELEMENTS, ELEMENT_META } from '../engine/elements';
 import { listSharedCards, publishSharedCard, SharedCardEntry } from '../net/cloudApi';
 import { useGameStore } from '../store/gameStore';
+import { CreatorBatchArt } from '../components/card/CreatorBatchArt';
+import { compressArt, publishOfficialCards, uploadCardArt, useCreatorPasscode } from '../net/creatorApi';
 import { CardDefinition, CardKeyword, CardType, Element, KeywordId } from '../types/card';
 import { CardScale, RitualCard } from '../components/card/RitualCard';
 import { CardStyleToggle } from '../components/card/CardStyleToggle';
@@ -123,7 +125,10 @@ export const CardForge: React.FC = () => {
     deleteCustomCard,
     setRoute,
     pushToast,
+    loadLiveOfficialCards,
   } = useGameStore();
+  const creatorCode = useCreatorPasscode();
+  const [creatorBusy, setCreatorBusy] = useState(false);
 
   const [draft, setDraft] = useState<CardDefinition>(() => makeBlankCard());
   const [loreInput, setLoreInput] = useState('Living spirit');
@@ -250,6 +255,62 @@ export const CardForge: React.FC = () => {
     }
   };
 
+  /** Creator Mode: compress, upload to Cloudflare, and use the hosted URL as the card art. */
+  const handleCreatorArtUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setCreatorBusy(true);
+    try {
+      const blob = await compressArt(file);
+      const url = await uploadCardArt(blob, draft.id, creatorCode);
+      updateDraft('art', {
+        filename: file.name,
+        dataUrl: url,
+        focalX: draft.art?.focalX ?? 50,
+        focalY: draft.art?.focalY ?? 50,
+        zoom: draft.art?.zoom ?? 100,
+      });
+      pushToast(`Uploaded full-res art for "${draft.name || draft.id}".`);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Art upload failed.', 'error');
+    } finally {
+      setCreatorBusy(false);
+    }
+  };
+
+  const handlePublishOfficial = async () => {
+    if (!draft.name.trim()) {
+      pushToast('Give your card a name before publishing.', 'error');
+      return;
+    }
+    setCreatorBusy(true);
+    try {
+      let art = draft.art;
+      // Inline base64 art is swapped for a hosted URL before going live
+      if (art?.dataUrl?.startsWith('data:')) {
+        const blob = await (await fetch(art.dataUrl)).blob();
+        const url = await uploadCardArt(blob, draft.id, creatorCode);
+        art = { ...art, dataUrl: url };
+      }
+      const clean: CardDefinition = {
+        ...draft,
+        name: draft.name.trim(),
+        effectText: draft.effectText.trim(),
+        art,
+        isCustom: false,
+      };
+      await publishOfficialCards([clean], creatorCode);
+      setDraft({ ...draft, art });
+      await loadLiveOfficialCards();
+      pushToast(`"${clean.name}" is now live as an official card for all players!`);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Publish failed.', 'error');
+    } finally {
+      setCreatorBusy(false);
+    }
+  };
+
   const handleSave = () => {
     if (!draft.name.trim()) {
       pushToast('Give your card a name before saving.', 'error');
@@ -353,6 +414,8 @@ export const CardForge: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {creatorCode && <CreatorBatchArt passcode={creatorCode} />}
 
         {/* Two-column responsive Forge Layout */}
         <div className="card-forge-grid">
@@ -716,6 +779,22 @@ export const CardForge: React.FC = () => {
                     <ImagePlus size={14} /> Upload Image
                     <input type="file" accept="image/*" onChange={handleArtUpload} style={{ display: 'none' }} />
                   </label>
+                  {creatorCode && (
+                    <label
+                      className="ink-btn"
+                      style={{ padding: '0.3rem 0.7rem', fontSize: '0.84rem', color: 'var(--wax-crimson)' }}
+                      title="Compressed to 1024px and hosted on Cloudflare"
+                    >
+                      <Cloud size={14} /> {creatorBusy ? 'Uploading...' : 'Upload Full-Res'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={creatorBusy}
+                        onChange={handleCreatorArtUpload}
+                        style={{ display: 'none' }}
+                      />
+                    </label>
+                  )}
                   {draft.art && (
                     <button
                       type="button"
@@ -929,6 +1008,17 @@ export const CardForge: React.FC = () => {
                 >
                   <FileSpreadsheet size={14} /> Sheet TSV
                 </button>
+                {creatorCode && (
+                  <button
+                    className="ink-btn ink-btn-primary"
+                    style={{ gridColumn: '1 / -1', background: 'var(--wax-crimson)' }}
+                    disabled={creatorBusy}
+                    onClick={() => void handlePublishOfficial()}
+                    title="Updates the live official catalog for all players immediately"
+                  >
+                    <Cloud size={14} /> {creatorBusy ? 'Publishing...' : 'Publish as Official Card'}
+                  </button>
+                )}
                 <button
                   className="ink-btn ink-btn-ghost"
                   style={{ gridColumn: '1 / -1' }}
