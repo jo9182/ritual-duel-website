@@ -42,10 +42,69 @@ export default {
             'quick-match',
             'd1-decks-cards',
             'official-sheet-sync',
+            'spectator-mode',
+            'match-history',
+            'turn-timer',
           ],
         },
         { headers: CORS_HEADERS }
       );
+    }
+
+    // ---- MATCH HISTORY & HALL OF RECORDS LEADERBOARD (D1) ----
+    if (url.pathname === '/api/matches' && request.method === 'GET') {
+      const { results } = await env.DB.prepare(
+        `SELECT id, room_code, format, winner_label, win_reason, players_json, turn_count, log_json, finished_at
+         FROM match_history
+         ORDER BY finished_at DESC
+         LIMIT 30`
+      ).all<{
+        id: string;
+        room_code: string;
+        format: string;
+        winner_label: string;
+        win_reason: string;
+        players_json: string;
+        turn_count: number;
+        log_json: string;
+        finished_at: number;
+      }>();
+
+      const matches = (results ?? []).map((r) => ({
+        id: r.id,
+        roomCode: r.room_code,
+        format: r.format === '2v2' ? '2v2' : '1v1',
+        winnerLabel: r.winner_label,
+        winReason: r.win_reason,
+        players: JSON.parse(r.players_json || '[]') as {
+          name: string;
+          teamId: string | null;
+          isWinner: boolean;
+          isCpu: boolean;
+          finalFortitude: number;
+        }[],
+        turnCount: r.turn_count,
+        log: JSON.parse(r.log_json || '[]') as { id: string; turn: number; text: string; kind: string }[],
+        finishedAt: r.finished_at,
+      }));
+
+      // Aggregate leaderboard across recent human players
+      const stats = new Map<string, { name: string; wins: number; games: number }>();
+      for (const m of matches) {
+        for (const p of m.players) {
+          if (p.isCpu) continue;
+          const key = p.name.trim().toLowerCase();
+          const cur = stats.get(key) ?? { name: p.name, wins: 0, games: 0 };
+          cur.games += 1;
+          if (p.isWinner) cur.wins += 1;
+          stats.set(key, cur);
+        }
+      }
+      const leaderboard = Array.from(stats.values())
+        .sort((a, b) => b.wins - a.wins || b.games - a.games)
+        .slice(0, 15);
+
+      return Response.json({ matches, leaderboard }, { headers: CORS_HEADERS });
     }
 
     // ---- LIVE OFFICIAL CARD LIST (GOOGLE SHEET -> D1 SYNC) ----

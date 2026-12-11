@@ -26,6 +26,9 @@ interface PersistedRoom {
   roomCode: string;
   format: GameFormat;
   isPublic: boolean;
+  turnTimerSeconds: 0 | 60 | 90;
+  turnDeadlineMs: number | null;
+  recordedMatchId: string | null;
   hostToken: string | null;
   cpuDifficulty: CpuDifficulty;
   seats: LobbySeatInfo[];
@@ -39,7 +42,8 @@ interface PersistedRoom {
 interface SocketAttachment {
   seatId: PlayerId | null;
   reconnectToken: string | null;
-  role: 'host' | 'guest';
+  role: 'host' | 'guest' | 'spectator';
+  spectatorName?: string;
 }
 
 function makeInitialSeats(format: GameFormat): LobbySeatInfo[] {
@@ -115,6 +119,9 @@ export class RitualRoomDO extends DurableObject<Env> {
         roomCode,
         format,
         isPublic,
+        turnTimerSeconds: isPublic ? 90 : 0,
+        turnDeadlineMs: null,
+        recordedMatchId: null,
         hostToken: null,
         cpuDifficulty: 'tactical',
         seats: makeInitialSeats(format),
@@ -129,12 +136,22 @@ export class RitualRoomDO extends DurableObject<Env> {
     return this.room;
   }
 
+  private getSpectatorCount(): number {
+    let count = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (att?.role === 'spectator') count++;
+    }
+    return count;
+  }
+
   private async syncDirectory(): Promise<void> {
     if (!this.room) return;
     const dir = this.env.LOBBY_DIRECTORY.getByName('global');
     const filledSeats = this.room.seats.filter((s) => s.kind !== 'empty').length;
     const maxSeats = this.room.seats.length;
-    if (!this.room.isPublic || this.room.gameState !== null || filledSeats <= 0 || filledSeats >= maxSeats) {
+    const isFinished = this.room.gameState?.phase === 'GAME_OVER';
+    if (!this.room.isPublic || isFinished || filledSeats <= 0) {
       await dir.removeRoom(this.room.roomCode);
       return;
     }
@@ -145,8 +162,64 @@ export class RitualRoomDO extends DurableObject<Env> {
       hostName: hostSeat?.name ?? 'Wizard Host',
       filledSeats,
       maxSeats,
+      inMatch: this.room.gameState !== null,
+      spectatorCount: this.getSpectatorCount(),
       updatedAt: Date.now(),
     });
+  }
+
+  private async recordMatchIfFinished(): Promise<void> {
+    if (!this.room?.gameState) return;
+    const gs = this.room.gameState;
+    if (gs.phase !== 'GAME_OVER') return;
+    if (this.room.recordedMatchId === gs.matchId) return;
+
+    this.room.recordedMatchId = gs.matchId;
+    this.room.turnDeadlineMs = null;
+    this.persistRoom();
+    await this.syncDirectory();
+
+    const winnerLabel =
+      gs.winnerId === 'DRAW_ALL_LOSE'
+        ? 'Draw (All Lose)'
+        : gs.winnerId === 'teamA' || gs.winnerId === 'teamB'
+          ? gs.teams?.[gs.winnerId]?.name ?? gs.winnerId
+          : gs.players[gs.winnerId ?? '']?.name ?? 'Unknown';
+
+    const playersSummary = gs.turnOrder.map((pid) => {
+      const p = gs.players[pid];
+      const isWinner =
+        gs.winnerId === pid || (gs.format === '2v2' && p.teamId !== undefined && gs.winnerId === p.teamId);
+      return {
+        name: p.name,
+        teamId: p.teamId ?? null,
+        isWinner,
+        isCpu: this.room!.cpuPlayerIds.includes(pid),
+        finalFortitude: p.fortitude,
+      };
+    });
+
+    try {
+      await this.env.DB.prepare(
+        `INSERT OR IGNORE INTO match_history
+         (id, room_code, format, winner_label, win_reason, players_json, turn_count, log_json, finished_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          gs.matchId,
+          this.room.roomCode,
+          gs.format,
+          winnerLabel,
+          gs.winReason || 'Match concluded.',
+          JSON.stringify(playersSummary),
+          gs.turnNumber,
+          JSON.stringify(gs.log.slice(-80)),
+          Date.now()
+        )
+        .run();
+    } catch {
+      // Non-fatal if D1 unavailable
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -165,7 +238,9 @@ export class RitualRoomDO extends DurableObject<Env> {
     }
 
     const roomCode = (url.searchParams.get('code') || 'ROOM').toUpperCase();
-    const role = url.searchParams.get('role') === 'host' ? 'host' : 'guest';
+    const roleParam = url.searchParams.get('role');
+    const role: 'host' | 'guest' | 'spectator' =
+      roleParam === 'host' ? 'host' : roleParam === 'spectator' ? 'spectator' : 'guest';
     const format: GameFormat = url.searchParams.get('format') === '2v2' ? '2v2' : '1v1';
     const isPublic = url.searchParams.get('public') === '1';
 
@@ -182,7 +257,11 @@ export class RitualRoomDO extends DurableObject<Env> {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    const attachment: SocketAttachment = { seatId: null, reconnectToken: null, role };
+    const attachment: SocketAttachment = {
+      seatId: role === 'spectator' ? '__spectator__' : null,
+      reconnectToken: null,
+      role,
+    };
     server.serializeAttachment(attachment);
 
     return new Response(null, { status: 101, webSocket: client });
@@ -209,6 +288,7 @@ export class RitualRoomDO extends DurableObject<Env> {
         assignedSeatId: att.seatId,
         seats: this.room.seats,
         isPublic: this.room.isPublic,
+        turnTimerSeconds: this.room.turnTimerSeconds ?? 0,
       });
     }
   }
@@ -216,14 +296,21 @@ export class RitualRoomDO extends DurableObject<Env> {
   private broadcastGameState(includeCustomCards = false): void {
     if (!this.room?.gameState) return;
     const canonical = this.room.gameState;
+    const spectatorCount = this.getSpectatorCount();
+    const turnDeadlineMs = this.room.turnDeadlineMs ?? null;
     const sockets = this.ctx.getWebSockets();
     for (const ws of sockets) {
       const att = ws.deserializeAttachment() as SocketAttachment | null;
-      if (!att?.seatId || !canonical.players[att.seatId]) continue;
+      if (!att?.seatId) continue;
+      const isSpec = att.role === 'spectator' || att.seatId === '__spectator__';
+      if (!isSpec && !canonical.players[att.seatId]) continue;
       this.sendWs(ws, {
         type: 'STATE_SYNC',
-        seatId: att.seatId,
-        view: sanitizeStateForPlayer(canonical, att.seatId),
+        seatId: isSpec ? '__spectator__' : att.seatId,
+        view: sanitizeStateForPlayer(canonical, isSpec ? '__spectator__' : att.seatId),
+        isSpectator: isSpec,
+        spectatorCount,
+        turnDeadlineMs,
         ...(includeCustomCards && this.room.customCards.length > 0
           ? { customCards: this.room.customCards }
           : {}),
@@ -231,46 +318,103 @@ export class RitualRoomDO extends DurableObject<Env> {
     }
   }
 
+  private refreshTurnDeadline(): void {
+    if (!this.room?.gameState) return;
+    if (this.room.gameState.phase === 'GAME_OVER' || !this.room.turnTimerSeconds) {
+      this.room.turnDeadlineMs = null;
+      return;
+    }
+    this.room.turnDeadlineMs = Date.now() + this.room.turnTimerSeconds * 1000;
+  }
+
   private async scheduleCpuAlarmIfNeeded(): Promise<void> {
-    if (!this.room?.gameState || this.room.cpuPlayerIds.length === 0) return;
-    if (this.room.gameState.phase === 'GAME_OVER') return;
-    const hasCpuMove = this.room.cpuPlayerIds.some((cid) => {
-      if (!this.room?.gameState?.players[cid]) return false;
-      const view = sanitizeStateForPlayer(this.room.gameState, cid);
-      return chooseNextCpuAction(view, this.room.cpuDifficulty) !== null;
-    });
-    if (hasCpuMove) {
-      await this.ctx.storage.setAlarm(Date.now() + 620);
+    if (!this.room?.gameState || this.room.gameState.phase === 'GAME_OVER') return;
+    let nextWakeMs: number | null = null;
+
+    if (this.room.cpuPlayerIds.length > 0) {
+      const hasCpuMove = this.room.cpuPlayerIds.some((cid) => {
+        if (!this.room?.gameState?.players[cid]) return false;
+        const view = sanitizeStateForPlayer(this.room.gameState, cid);
+        return chooseNextCpuAction(view, this.room.cpuDifficulty) !== null;
+      });
+      if (hasCpuMove) {
+        nextWakeMs = Date.now() + 620;
+      }
+    }
+
+    if (this.room.turnDeadlineMs) {
+      nextWakeMs = nextWakeMs !== null ? Math.min(nextWakeMs, this.room.turnDeadlineMs) : this.room.turnDeadlineMs;
+    }
+
+    if (nextWakeMs !== null) {
+      await this.ctx.storage.setAlarm(nextWakeMs);
     }
   }
 
   async alarm(): Promise<void> {
-    if (!this.room?.gameState || this.room.cpuPlayerIds.length === 0) return;
-    if (this.room.gameState.phase === 'GAME_OVER') return;
+    if (!this.room?.gameState || this.room.gameState.phase === 'GAME_OVER') return;
 
-    for (const cid of this.room.cpuPlayerIds) {
-      if (!this.room.gameState.players[cid]) continue;
-      const view = sanitizeStateForPlayer(this.room.gameState, cid);
-      const action = chooseNextCpuAction(view, this.room.cpuDifficulty);
-      if (!action) continue;
+    // 1. Run CPU action if a CPU seat is currently up
+    if (this.room.cpuPlayerIds.length > 0) {
+      for (const cid of this.room.cpuPlayerIds) {
+        if (!this.room.gameState.players[cid]) continue;
+        const view = sanitizeStateForPlayer(this.room.gameState, cid);
+        const action = chooseNextCpuAction(view, this.room.cpuDifficulty);
+        if (!action) continue;
 
-      const res = applyGameAction(this.room.gameState, cid, action);
-      if (!res.error) {
-        this.room.gameState = res.state;
+        const res = applyGameAction(this.room.gameState, cid, action);
+        const nextState = !res.error
+          ? res.state
+          : applyGameAction(this.room.gameState, cid, { type: 'ADVANCE_PHASE' }).state;
+        this.room.gameState = nextState;
+        this.refreshTurnDeadline();
         this.persistRoom();
+        await this.recordMatchIfFinished();
         this.broadcastGameState(false);
         await this.scheduleCpuAlarmIfNeeded();
         return;
       }
-      // Fallback: advance phase so CPU never stalls
-      const fallback = applyGameAction(this.room.gameState, cid, { type: 'ADVANCE_PHASE' });
-      if (!fallback.error) {
-        this.room.gameState = fallback.state;
-        this.persistRoom();
-        this.broadcastGameState(false);
-        await this.scheduleCpuAlarmIfNeeded();
-        return;
+    }
+
+    // 2. AFK Turn Timer Auto-Pass
+    if (this.room.turnDeadlineMs && Date.now() >= this.room.turnDeadlineMs) {
+      let gs = this.room.gameState;
+      if (gs.pendingCombat?.awaitingBlockDecisionFrom) {
+        gs = applyGameAction(gs, gs.pendingCombat.awaitingBlockDecisionFrom, {
+          type: 'BLOCK_DECISION',
+          acceptBlock: false,
+        }).state;
+      } else if (gs.pendingEffects.length > 0) {
+        const pe = gs.pendingEffects[0];
+        gs = applyGameAction(gs, pe.playerId, {
+          type: 'RESOLVE_EFFECT_CHOICE',
+          promptId: pe.id,
+          chosenInstanceId: pe.allowSkip ? null : pe.options[0]?.instanceId ?? null,
+        }).state;
+      } else {
+        const activeId = gs.turnOrder[gs.activePlayerIndex];
+        // Advance through remaining phases of the AFK player's turn (up to 4 advances)
+        for (let step = 0; step < 4; step++) {
+          if (gs.phase === 'GAME_OVER' || gs.turnOrder[gs.activePlayerIndex] !== activeId) break;
+          if (gs.phase === 'SETUP_CUT') {
+            gs = applyGameAction(gs, activeId, { type: 'CUT_DECK', cutIndex: 10 }).state;
+            break;
+          }
+          if (gs.phase === 'SETUP_ROLL') {
+            gs = applyGameAction(gs, activeId, { type: 'ROLL_INITIATIVE' }).state;
+            break;
+          }
+          const adv = applyGameAction(gs, activeId, { type: 'ADVANCE_PHASE' });
+          if (adv.error) break;
+          gs = adv.state;
+        }
       }
+      this.room.gameState = gs;
+      this.refreshTurnDeadline();
+      this.persistRoom();
+      await this.recordMatchIfFinished();
+      this.broadcastGameState(false);
+      await this.scheduleCpuAlarmIfNeeded();
     }
   }
 
@@ -291,6 +435,44 @@ export class RitualRoomDO extends DurableObject<Env> {
     };
 
     if (msg.type === 'HELLO') {
+      // Spectator joining: read-only live view + All Chat, never claims a seat!
+      if (att.role === 'spectator') {
+        ws.serializeAttachment({
+          seatId: '__spectator__',
+          reconnectToken: msg.reconnectToken,
+          role: 'spectator',
+          spectatorName: msg.playerName || 'Spectator',
+        });
+        await this.syncDirectory();
+        if (room.gameState) {
+          this.sendWs(ws, {
+            type: 'STATE_SYNC',
+            seatId: '__spectator__',
+            view: sanitizeStateForPlayer(room.gameState, '__spectator__'),
+            isSpectator: true,
+            spectatorCount: this.getSpectatorCount(),
+            turnDeadlineMs: room.turnDeadlineMs ?? null,
+            ...(room.customCards.length > 0 ? { customCards: room.customCards } : {}),
+          });
+        } else {
+          this.sendWs(ws, {
+            type: 'LOBBY_STATE',
+            format: room.format,
+            roomCode: room.roomCode,
+            assignedSeatId: '__spectator__',
+            seats: room.seats,
+            isPublic: room.isPublic,
+            turnTimerSeconds: room.turnTimerSeconds ?? 0,
+          });
+        }
+        for (const chat of room.chatMessages.slice(-30)) {
+          if (chat.channel === 'all') {
+            this.sendWs(ws, { type: 'CHAT_MESSAGE', entry: chat });
+          }
+        }
+        return;
+      }
+
       if (msg.customCards?.length) {
         const byId = new Map(room.customCards.map((c) => [c.id, c]));
         for (const c of msg.customCards) byId.set(c.id, c);
@@ -455,6 +637,13 @@ export class RitualRoomDO extends DurableObject<Env> {
       return;
     }
 
+    if (msg.type === 'SET_TURN_TIMER' && att.role === 'host' && !room.gameState) {
+      room.turnTimerSeconds = msg.seconds === 60 || msg.seconds === 90 ? msg.seconds : 0;
+      this.persistRoom();
+      this.broadcastLobby();
+      return;
+    }
+
     if (msg.type === 'SET_CPU_DIFFICULTY' && att.role === 'host') {
       room.cpuDifficulty = msg.difficulty;
       this.persistRoom();
@@ -495,12 +684,14 @@ export class RitualRoomDO extends DurableObject<Env> {
       });
 
       room.cpuPlayerIds = cpuIds;
+      room.recordedMatchId = null;
       room.gameState = createInitialGameState({
         matchId: `cf-${room.roomCode}-${Date.now()}`,
         format: room.format,
         skipSetup: cpuIds.length > 0,
         players,
       });
+      this.refreshTurnDeadline();
       this.persistRoom();
       await this.syncDirectory();
       this.broadcastGameState(true);
@@ -508,38 +699,45 @@ export class RitualRoomDO extends DurableObject<Env> {
       return;
     }
 
-    if (msg.type === 'GAME_INTENT' && att.seatId && room.gameState) {
+    if (msg.type === 'GAME_INTENT' && att.role !== 'spectator' && att.seatId && room.gameState) {
       const res = applyGameAction(room.gameState, att.seatId, msg.action);
       if (res.error) {
         this.sendWs(ws, { type: 'ACTION_ERROR', message: res.error });
         return;
       }
       room.gameState = res.state;
+      this.refreshTurnDeadline();
       this.persistRoom();
+      await this.recordMatchIfFinished();
       this.broadcastGameState(false);
       await this.scheduleCpuAlarmIfNeeded();
       return;
     }
 
     if (msg.type === 'CHAT_MESSAGE' && att.seatId) {
-      const seat = room.seats.find((s) => s.seatId === att.seatId);
+      const isSpec = att.role === 'spectator';
+      const seat = isSpec ? null : room.seats.find((s) => s.seatId === att.seatId);
       const verified: ChatEntry = {
         ...msg.entry,
-        channel: room.format === '2v2' ? msg.entry.channel : 'all',
+        channel: !isSpec && room.format === '2v2' ? msg.entry.channel : 'all',
         senderId: att.seatId,
-        senderName: seat?.name ?? msg.entry.senderName,
+        senderName: isSpec ? `👁️ ${att.spectatorName || msg.entry.senderName}` : seat?.name ?? msg.entry.senderName,
         teamId: seat?.teamId,
       };
       room.chatMessages = [...room.chatMessages.slice(-79), verified];
       this.persistRoom();
 
-      // Strictly route Team Chat ONLY to sockets on the same team!
+      // Strictly route Team Chat ONLY to non-spectator sockets on the same team!
       for (const sock of this.ctx.getWebSockets()) {
         const sockAtt = sock.deserializeAttachment() as SocketAttachment | null;
         if (!sockAtt?.seatId) continue;
-        const sockTeam = room.seats.find((s) => s.seatId === sockAtt.seatId)?.teamId;
-        if (verified.channel === 'all' || (verified.teamId && sockTeam === verified.teamId)) {
+        if (verified.channel === 'all') {
           this.sendWs(sock, { type: 'CHAT_MESSAGE', entry: verified });
+        } else if (sockAtt.role !== 'spectator') {
+          const sockTeam = room.seats.find((s) => s.seatId === sockAtt.seatId)?.teamId;
+          if (verified.teamId && sockTeam === verified.teamId) {
+            this.sendWs(sock, { type: 'CHAT_MESSAGE', entry: verified });
+          }
         }
       }
       return;
@@ -562,6 +760,10 @@ export class RitualRoomDO extends DurableObject<Env> {
   async webSocketClose(ws: WebSocket): Promise<void> {
     if (!this.room) return;
     const att = ws.deserializeAttachment() as SocketAttachment | null;
+    if (att?.role === 'spectator') {
+      await this.syncDirectory();
+      return;
+    }
     if (!this.room.gameState) {
       if (att?.role === 'host') {
         // Host left before match started -> remove from public browser

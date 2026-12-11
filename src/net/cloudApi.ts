@@ -26,6 +26,32 @@ export interface SharedCardEntry {
   createdAt: number;
 }
 
+export interface MatchHistoryPlayer {
+  name: string;
+  teamId: string | null;
+  isWinner: boolean;
+  isCpu: boolean;
+  finalFortitude: number;
+}
+
+export interface MatchHistoryEntry {
+  id: string;
+  roomCode: string;
+  format: '1v1' | '2v2';
+  winnerLabel: string;
+  winReason: string;
+  players: MatchHistoryPlayer[];
+  turnCount: number;
+  log: { id: string; turn: number; text: string; kind: string }[];
+  finishedAt: number;
+}
+
+export interface LeaderboardRow {
+  name: string;
+  wins: number;
+  games: number;
+}
+
 function apiBase(): string {
   const base = getConfiguredWorkerUrl();
   if (!base) throw new Error('Cloudflare backend URL is not configured.');
@@ -148,5 +174,23 @@ export async function triggerOfficialSheetSync(): Promise<{
     updatedIds: string[];
     syncedAt: number;
     cards: CardDefinition[];
+  };
+}
+
+export async function fetchMatchHistory(): Promise<{
+  matches: MatchHistoryEntry[];
+  leaderboard: LeaderboardRow[];
+}> {
+  const base = getConfiguredWorkerUrl();
+  if (!base) return { matches: [], leaderboard: [] };
+  const res = await fetch(`${base}/api/matches`);
+  if (!res.ok) return { matches: [], leaderboard: [] };
+  const data = (await res.json()) as {
+    matches?: MatchHistoryEntry[];
+    leaderboard?: LeaderboardRow[];
+  };
+  return {
+    matches: Array.isArray(data.matches) ? data.matches : [],
+    leaderboard: Array.isArray(data.leaderboard) ? data.leaderboard : [],
   };
 }

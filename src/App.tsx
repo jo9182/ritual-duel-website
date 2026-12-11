@@ -10,6 +10,7 @@ import { OnlineLobby } from './pages/OnlineLobby';
 import { DeckBuilder } from './pages/DeckBuilder';
 import { RulebookPage } from './pages/RulebookPage';
 import { CardForge } from './pages/CardForge';
+import { HallOfRecords } from './pages/HallOfRecords';
 import { DuelTable } from './components/board/DuelTable';
 
 export const App: React.FC = () => {
@@ -20,6 +21,7 @@ export const App: React.FC = () => {
     toasts,
     dismissToast,
     joinOnlineRoom,
+    spectateOnlineRoom,
     saveDeck,
     saveCustomCard,
     loadLiveOfficialCards,
@@ -38,6 +40,12 @@ export const App: React.FC = () => {
       const joinCode = parseJoinCodeFromHash();
       if (joinCode) {
         joinOnlineRoom(joinCode);
+        window.history.replaceState(null, '', window.location.pathname);
+        return;
+      }
+      const watchMatch = window.location.hash.match(/watch=([A-Za-z0-9-]+)/i);
+      if (watchMatch) {
+        spectateOnlineRoom(decodeURIComponent(watchMatch[1]).toUpperCase());
         window.history.replaceState(null, '', window.location.pathname);
         return;
       }
@@ -66,7 +74,7 @@ export const App: React.FC = () => {
     handleHash();
     window.addEventListener('hashchange', handleHash);
     return () => window.removeEventListener('hashchange', handleHash);
-  }, [joinOnlineRoom, saveDeck, saveCustomCard, setRoute, pushToast]);
+  }, [joinOnlineRoom, spectateOnlineRoom, saveDeck, saveCustomCard, setRoute, pushToast]);
 
   return (
     <>
@@ -78,6 +86,7 @@ export const App: React.FC = () => {
       {route === 'decks' && <DeckBuilder />}
       {route === 'rulebook' && <RulebookPage />}
       {route === 'forge' && <CardForge />}
+      {route === 'records' && <HallOfRecords />}
 
       <CardInspectorModal
         cardId={inspectedCardId}

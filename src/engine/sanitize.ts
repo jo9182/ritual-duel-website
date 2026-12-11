@@ -37,11 +37,12 @@ function sanitizeFieldSlot(
  */
 export function sanitizeStateForPlayer(state: GameState, viewerId: PlayerId): PlayerViewState {
   const sanitizedPlayers: Record<PlayerId, SanitizedPlayerState> = {};
-  const viewerTeamId = state.players[viewerId]?.teamId;
+  const isSpectator = viewerId === '__spectator__' || !state.players[viewerId];
+  const viewerTeamId = isSpectator ? undefined : state.players[viewerId]?.teamId;
 
   for (const [pid, p] of Object.entries(state.players)) {
-    const isSelf = pid === viewerId;
-    const isAlly = isSelf || (viewerTeamId !== undefined && p.teamId === viewerTeamId);
+    const isSelf = !isSpectator && pid === viewerId;
+    const isAlly = isSelf || (!isSpectator && viewerTeamId !== undefined && p.teamId === viewerTeamId);
     sanitizedPlayers[pid] = {
       id: p.id,
       name: p.name,

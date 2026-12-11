@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Bot, Globe, Hammer, Layers, RefreshCw, Settings, Swords, Users, Zap } from 'lucide-react';
+import { BookOpen, Bot, Eye, Globe, Hammer, Layers, RefreshCw, Settings, Swords, Trophy, Users, Zap } from 'lucide-react';
 import { MARGIN_NOTES } from '../data/marginNotes';
 import { CpuDifficulty } from '../engine/cpuAi';
 import { useGameStore } from '../store/gameStore';
@@ -14,6 +14,7 @@ export const LandingGrimoire: React.FC = () => {
     setSelectedDeckId,
     hostOnlineRoom,
     joinOnlineRoom,
+    spectateOnlineRoom,
     quickMatchOnline,
     publicRooms,
     loadingPublicRooms,
@@ -247,6 +248,15 @@ export const LandingGrimoire: React.FC = () => {
               >
                 Join
               </button>
+              <button
+                className="ink-btn ink-btn-ghost"
+                disabled={!joinCode.trim()}
+                onClick={() => spectateOnlineRoom(joinCode)}
+                title="Watch this room live as a spectator"
+                style={{ padding: '0.45rem 0.65rem' }}
+              >
+                <Eye size={15} /> Watch
+              </button>
             </div>
             <button
               type="button"
@@ -302,17 +312,42 @@ export const LandingGrimoire: React.FC = () => {
                       >
                         <div>
                           <strong>{r.hostName}</strong>{' '}
+                          {r.inMatch && (
+                            <span
+                              style={{
+                                fontFamily: 'var(--font-display)',
+                                fontSize: '0.68rem',
+                                padding: '1px 5px',
+                                borderRadius: 3,
+                                background: 'var(--wax-crimson)',
+                                color: '#fff',
+                                marginRight: 4,
+                              }}
+                            >
+                              LIVE{r.spectatorCount ? ` · 👁 ${r.spectatorCount}` : ''}
+                            </span>
+                          )}
                           <span className="marginalia">
                             ({r.format === '2v2' ? '⬡ 2v2' : '1v1'} · {r.filledSeats}/{r.maxSeats} · {r.roomCode})
                           </span>
                         </div>
-                        <button
-                          className="ink-btn ink-btn-primary"
-                          style={{ fontSize: '0.74rem', padding: '2px 8px' }}
-                          onClick={() => joinOnlineRoom(r.roomCode)}
-                        >
-                          Join
-                        </button>
+                        {r.inMatch ? (
+                          <button
+                            className="ink-btn"
+                            style={{ fontSize: '0.74rem', padding: '2px 8px' }}
+                            onClick={() => spectateOnlineRoom(r.roomCode)}
+                          >
+                            <Eye size={12} /> Watch
+                          </button>
+                        ) : (
+                          <button
+                            className="ink-btn ink-btn-primary"
+                            style={{ fontSize: '0.74rem', padding: '2px 8px' }}
+                            onClick={() => joinOnlineRoom(r.roomCode)}
+                          >
+                            Join
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -512,6 +547,9 @@ export const LandingGrimoire: React.FC = () => {
           </button>
           <button className="ink-btn" onClick={() => setRoute('rulebook')}>
             <BookOpen size={16} /> Rulebook
+          </button>
+          <button className="ink-btn" onClick={() => setRoute('records')}>
+            <Trophy size={16} /> Hall of Records
           </button>
         </div>
 

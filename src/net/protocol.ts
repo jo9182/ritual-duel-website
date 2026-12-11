@@ -42,6 +42,7 @@ export type NetMessage =
       assignedSeatId: PlayerId;
       seats: LobbySeatInfo[];
       isPublic?: boolean;
+      turnTimerSeconds?: 0 | 60 | 90;
     }
   | {
       type: 'REQUEST_SEAT_SWAP';
@@ -69,10 +70,17 @@ export type NetMessage =
       isPublic: boolean;
     }
   | {
+      type: 'SET_TURN_TIMER';
+      seconds: 0 | 60 | 90;
+    }
+  | {
       type: 'STATE_SYNC';
       seatId: PlayerId;
       view: PlayerViewState;
       customCards?: CardDefinition[];
+      isSpectator?: boolean;
+      spectatorCount?: number;
+      turnDeadlineMs?: number | null;
     }
   | {
       type: 'GAME_INTENT';

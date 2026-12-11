@@ -7,14 +7,16 @@ export interface PublicRoomSummary {
   hostName: string;
   filledSeats: number;
   maxSeats: number;
+  inMatch: boolean;
+  spectatorCount: number;
   updatedAt: number;
 }
 
-const ROOM_TTL_MS = 15 * 60 * 1000;
+const ROOM_TTL_MS = 20 * 60 * 1000;
 
 /**
- * Lightweight SQLite Durable Object tracking currently open public Ritual Duel lobbies
- * for the Public Room Browser and Quick Match queue.
+ * Lightweight SQLite Durable Object tracking open public Ritual Duel lobbies
+ * and live public matches (for Quick Match and Live Spectating).
  */
 export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
   constructor(ctx: DurableObjectState, env: Record<string, unknown>) {
@@ -27,9 +29,22 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
           host_name TEXT NOT NULL,
           filled_seats INTEGER NOT NULL,
           max_seats INTEGER NOT NULL,
+          in_match INTEGER NOT NULL DEFAULT 0,
+          spectator_count INTEGER NOT NULL DEFAULT 0,
           updated_at INTEGER NOT NULL
         )
       `);
+      // Safe idempotent upgrades for existing instances created before v3
+      try {
+        this.ctx.storage.sql.exec('ALTER TABLE public_rooms ADD COLUMN in_match INTEGER NOT NULL DEFAULT 0');
+      } catch {
+        // column already exists
+      }
+      try {
+        this.ctx.storage.sql.exec('ALTER TABLE public_rooms ADD COLUMN spectator_count INTEGER NOT NULL DEFAULT 0');
+      } catch {
+        // column already exists
+      }
     });
   }
 
@@ -40,18 +55,21 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
 
   async upsertRoom(room: PublicRoomSummary): Promise<void> {
     this.pruneExpired();
-    if (room.filledSeats >= room.maxSeats || room.filledSeats <= 0) {
+    if (room.filledSeats <= 0) {
       this.ctx.storage.sql.exec('DELETE FROM public_rooms WHERE room_code = ?', room.roomCode);
       return;
     }
     this.ctx.storage.sql.exec(
-      `INSERT OR REPLACE INTO public_rooms (room_code, format, host_name, filled_seats, max_seats, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO public_rooms
+       (room_code, format, host_name, filled_seats, max_seats, in_match, spectator_count, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       room.roomCode,
       room.format,
       room.hostName,
       room.filledSeats,
       room.maxSeats,
+      room.inMatch ? 1 : 0,
+      room.spectatorCount ?? 0,
       room.updatedAt
     );
   }
@@ -62,37 +80,33 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
 
   async listRooms(formatFilter?: GameFormat): Promise<PublicRoomSummary[]> {
     this.pruneExpired();
+    type Row = {
+      room_code: string;
+      format: string;
+      host_name: string;
+      filled_seats: number;
+      max_seats: number;
+      in_match: number;
+      spectator_count: number;
+      updated_at: number;
+    };
     const rows = formatFilter
       ? this.ctx.storage.sql
-          .exec<{
-            room_code: string;
-            format: string;
-            host_name: string;
-            filled_seats: number;
-            max_seats: number;
-            updated_at: number;
-          }>(
-            `SELECT room_code, format, host_name, filled_seats, max_seats, updated_at
+          .exec<Row>(
+            `SELECT room_code, format, host_name, filled_seats, max_seats, in_match, spectator_count, updated_at
              FROM public_rooms
-             WHERE format = ? AND filled_seats < max_seats
-             ORDER BY updated_at DESC
+             WHERE format = ? AND (in_match = 1 OR filled_seats < max_seats)
+             ORDER BY in_match ASC, updated_at DESC
              LIMIT 30`,
             formatFilter
           )
           .toArray()
       : this.ctx.storage.sql
-          .exec<{
-            room_code: string;
-            format: string;
-            host_name: string;
-            filled_seats: number;
-            max_seats: number;
-            updated_at: number;
-          }>(
-            `SELECT room_code, format, host_name, filled_seats, max_seats, updated_at
+          .exec<Row>(
+            `SELECT room_code, format, host_name, filled_seats, max_seats, in_match, spectator_count, updated_at
              FROM public_rooms
-             WHERE filled_seats < max_seats
-             ORDER BY updated_at DESC
+             WHERE (in_match = 1 OR filled_seats < max_seats)
+             ORDER BY in_match ASC, updated_at DESC
              LIMIT 30`
           )
           .toArray();
@@ -103,24 +117,29 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
       hostName: r.host_name,
       filledSeats: r.filled_seats,
       maxSeats: r.max_seats,
+      inMatch: r.in_match === 1,
+      spectatorCount: r.spectator_count ?? 0,
       updatedAt: r.updated_at,
     }));
   }
 
   async findQuickMatch(format: GameFormat): Promise<PublicRoomSummary | null> {
     this.pruneExpired();
+    type Row = {
+      room_code: string;
+      format: string;
+      host_name: string;
+      filled_seats: number;
+      max_seats: number;
+      in_match: number;
+      spectator_count: number;
+      updated_at: number;
+    };
     const rows = this.ctx.storage.sql
-      .exec<{
-        room_code: string;
-        format: string;
-        host_name: string;
-        filled_seats: number;
-        max_seats: number;
-        updated_at: number;
-      }>(
-        `SELECT room_code, format, host_name, filled_seats, max_seats, updated_at
+      .exec<Row>(
+        `SELECT room_code, format, host_name, filled_seats, max_seats, in_match, spectator_count, updated_at
          FROM public_rooms
-         WHERE format = ? AND filled_seats < max_seats
+         WHERE format = ? AND in_match = 0 AND filled_seats < max_seats
          ORDER BY updated_at ASC
          LIMIT 1`,
         format
@@ -134,6 +153,8 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
       hostName: r.host_name,
       filledSeats: r.filled_seats,
       maxSeats: r.max_seats,
+      inMatch: false,
+      spectatorCount: r.spectator_count ?? 0,
       updatedAt: r.updated_at,
     };
   }

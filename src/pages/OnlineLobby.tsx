@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { ArrowLeft, Bot, Check, Copy, Globe, Link2, Lock, Play, RefreshCw, Users } from 'lucide-react';
+import { ArrowLeft, Bot, Check, Clock, Copy, Eye, Globe, Link2, Lock, Play, RefreshCw, Users } from 'lucide-react';
 import { CpuDifficulty } from '../engine/cpuAi';
 import { buildInviteUrl, LobbySeatInfo } from '../net/protocol';
 import { useGameStore } from '../store/gameStore';
@@ -12,6 +12,9 @@ export const OnlineLobby: React.FC = () => {
     onlineBackend,
     roomIsPublic,
     setRoomPublic,
+    isSpectator,
+    turnTimerSeconds,
+    setTurnTimer,
     lobbySeats,
     localViewerId,
     roomCode,
@@ -130,7 +133,7 @@ export const OnlineLobby: React.FC = () => {
           </button>
         )}
 
-        {!isHostUser && seat.kind === 'empty' && (
+        {!isHostUser && !isSpectator && seat.kind === 'empty' && (
           <button
             className="ink-btn"
             style={{ fontSize: '0.78rem', padding: '3px 8px' }}
@@ -162,13 +165,15 @@ export const OnlineLobby: React.FC = () => {
         </div>
 
         <h1 style={{ fontSize: '2rem', borderBottom: '2px solid var(--ink-black)', paddingBottom: 8 }}>
-          {mode === 'online-host'
-            ? is2v2
-              ? '⬡ 2v2 Hexagram Circle (Host)'
-              : 'Summoning Circle (Host)'
-            : is2v2
-              ? '⬡ Joining 2v2 Hexagram Circle'
-              : 'Joining Circle (Guest)'}
+          {isSpectator
+            ? 'Spectating Circle'
+            : mode === 'online-host'
+              ? is2v2
+                ? '⬡ 2v2 Hexagram Circle (Host)'
+                : 'Summoning Circle (Host)'
+              : is2v2
+                ? '⬡ Joining 2v2 Hexagram Circle'
+                : 'Joining Circle (Guest)'}
         </h1>
 
         <div
@@ -216,14 +221,44 @@ export const OnlineLobby: React.FC = () => {
                   <RefreshCw size={15} /> New Seal
                 </button>
                 {onlineBackend === 'cloudflare' && (
-                  <button
-                    className={`ink-btn ${roomIsPublic ? 'ink-btn-primary' : 'ink-btn-ghost'}`}
-                    onClick={() => setRoomPublic(!roomIsPublic)}
-                    title="Toggle whether this room appears in the Public Room Browser & Quick Match"
-                  >
-                    {roomIsPublic ? <Globe size={15} /> : <Lock size={15} />}
-                    {roomIsPublic ? 'Public Room' : 'Private Room'}
-                  </button>
+                  <>
+                    <button
+                      className={`ink-btn ${roomIsPublic ? 'ink-btn-primary' : 'ink-btn-ghost'}`}
+                      onClick={() => setRoomPublic(!roomIsPublic)}
+                      title="Toggle whether this room appears in the Public Room Browser & Quick Match"
+                    >
+                      {roomIsPublic ? <Globe size={15} /> : <Lock size={15} />}
+                      {roomIsPublic ? 'Public Room' : 'Private Room'}
+                    </button>
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        fontSize: '0.82rem',
+                        padding: '0.2rem 0.5rem',
+                        border: '1.5px solid var(--ink-iron)',
+                        borderRadius: 4,
+                        background: 'rgba(255,250,238,0.85)',
+                      }}
+                      title="Optional per-turn AFK timer (auto-passes if a player goes idle)"
+                    >
+                      <Clock size={14} color="var(--ink-sepia)" />
+                      <span style={{ fontFamily: 'var(--font-display)', fontSize: '0.76rem' }}>
+                        Turn Timer:
+                      </span>
+                      <select
+                        className="ink-input"
+                        style={{ fontSize: '0.8rem', padding: '1px 4px', border: 'none', background: 'transparent' }}
+                        value={turnTimerSeconds}
+                        onChange={(e) => setTurnTimer(Number(e.target.value) as 0 | 60 | 90)}
+                      >
+                        <option value={0}>Off</option>
+                        <option value={60}>60s</option>
+                        <option value={90}>90s</option>
+                      </select>
+                    </label>
+                  </>
                 )}
               </div>
             )}
@@ -247,8 +282,32 @@ export const OnlineLobby: React.FC = () => {
           )}
         </div>
 
-        {/* Duelist Roster: 2v2 Dual-Team Hexagram Roster OR 1v1 2-Seat Roster */}
-        {is2v2 ? (
+        {/* Duelist Roster: Spectator Banner, 2v2 Dual-Team Hexagram Roster, or 1v1 2-Seat Roster */}
+        {isSpectator ? (
+          <div
+            style={{
+              marginTop: '1.25rem',
+              padding: '1rem',
+              border: '1.5px dashed var(--ink-iron)',
+              background: 'rgba(255, 250, 238, 0.72)',
+              borderRadius: 4,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+            }}
+          >
+            <Eye size={22} color="var(--wax-crimson)" />
+            <div>
+              <div style={{ fontFamily: 'var(--font-display)', fontSize: '0.95rem', fontWeight: 700 }}>
+                SPECTATOR MODE (READ-ONLY)
+              </div>
+              <div className="marginalia" style={{ fontSize: '0.88rem' }}>
+                You will enter the live board automatically once the duel begins. All hands and
+                face-down Set cards stay hidden to prevent ghosting.
+              </div>
+            </div>
+          </div>
+        ) : is2v2 ? (
           <div style={{ marginTop: '1.2rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
             {mode === 'online-host' && (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>

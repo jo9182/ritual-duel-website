@@ -26,6 +26,8 @@ export interface PublicRoomSummary {
   hostName: string;
   filledSeats: number;
   maxSeats: number;
+  inMatch?: boolean;
+  spectatorCount?: number;
   updatedAt: number;
 }
 
@@ -56,7 +58,7 @@ export async function requestQuickMatch(
 function toWsUrl(
   httpBase: string,
   roomCode: string,
-  role: 'host' | 'guest',
+  role: 'host' | 'guest' | 'spectator',
   format: GameFormat,
   isPublic = false
 ): string {
@@ -86,7 +88,7 @@ export class RitualWsTransport {
   connect(
     workerBaseUrl: string,
     roomCode: string,
-    role: 'host' | 'guest',
+    role: 'host' | 'guest' | 'spectator',
     format: GameFormat,
     helloMsg: Extract<NetMessage, { type: 'HELLO' }>,
     isPublic = false
@@ -99,7 +101,9 @@ export class RitualWsTransport {
     this.openSocket(
       role === 'host'
         ? `Opening Cloudflare room ${roomCode}...`
-        : `Connecting to Cloudflare room ${roomCode}...`
+        : role === 'spectator'
+          ? `Joining ${roomCode} as spectator...`
+          : `Connecting to Cloudflare room ${roomCode}...`
     );
   }
 

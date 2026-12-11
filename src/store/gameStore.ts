@@ -24,7 +24,7 @@ import {
 } from '../net/wsTransport';
 import { CardDefinition, DeckList } from '../types/card';
 
-export type AppRoute = 'home' | 'lobby' | 'duel' | 'decks' | 'rulebook' | 'forge';
+export type AppRoute = 'home' | 'lobby' | 'duel' | 'decks' | 'rulebook' | 'forge' | 'records';
 export type SessionMode = 'none' | 'hotseat' | 'solo' | 'cpu' | 'online-host' | 'online-guest';
 export type CardVisualStyle = 'grimoire' | 'classic';
 export type HexagramStyle = 'orichalcos' | 'parchment';
@@ -185,6 +185,10 @@ interface GameStoreState {
   onlineFormat: GameFormat;
   onlineBackend: 'cloudflare' | 'peerjs';
   roomIsPublic: boolean;
+  isSpectator: boolean;
+  spectatorCount: number;
+  turnTimerSeconds: 0 | 60 | 90;
+  turnDeadlineMs: number | null;
   publicRooms: PublicRoomSummary[];
   loadingPublicRooms: boolean;
   lobbySeats: LobbySeatInfo[];
@@ -219,7 +223,9 @@ interface GameStoreState {
   start2v2CpuMatch: (deckIds: [string, string, string, string], difficulty?: CpuDifficulty) => void;
   hostOnlineRoom: (format?: GameFormat, isPublic?: boolean) => void;
   joinOnlineRoom: (roomCode: string) => void;
+  spectateOnlineRoom: (roomCode: string) => void;
   setRoomPublic: (isPublic: boolean) => void;
+  setTurnTimer: (seconds: 0 | 60 | 90) => void;
   refreshPublicRooms: (format?: GameFormat) => Promise<void>;
   quickMatchOnline: (format: GameFormat) => Promise<void>;
   toggleLobbySeatCpu: (seatId: PlayerId) => void;
@@ -408,20 +414,23 @@ export const useGameStore = create<GameStoreState>((set, get) => {
   };
 
   const handleCloudflareMessage = (msg: NetMessage) => {
-    const state = get();
     if (msg.type === 'LOBBY_STATE') {
       const guestSeat =
         msg.format === '1v1' ? msg.seats.find((st) => st.seatId === 'guest' && st.kind === 'guest') : null;
+      const isSpec = msg.assignedSeatId === '__spectator__';
       set({
         onlineFormat: msg.format,
         lobbySeats: msg.seats,
         localViewerId: msg.assignedSeatId,
+        isSpectator: isSpec,
         roomIsPublic: Boolean(msg.isPublic),
+        turnTimerSeconds: msg.turnTimerSeconds ?? get().turnTimerSeconds,
         remoteGuestInfo: guestSeat
           ? { name: guestSeat.name, deckCards: { _count: guestSeat.deckCount ?? 40 } }
           : null,
-        connectionDetail:
-          msg.format === '2v2'
+        connectionDetail: isSpec
+          ? `Spectating room ${msg.roomCode}. Waiting for host to deal...`
+          : msg.format === '2v2'
             ? `Cloudflare Edge room ${msg.roomCode} · Seated as ${msg.assignedSeatId.toUpperCase()}.`
             : guestSeat
               ? `${guestSeat.name} joined the Cloudflare room!`
@@ -437,6 +446,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set({
         viewState: msg.view,
         localViewerId: msg.seatId,
+        isSpectator: Boolean(msg.isSpectator || msg.seatId === '__spectator__'),
+        spectatorCount: msg.spectatorCount ?? 0,
+        turnDeadlineMs: msg.turnDeadlineMs ?? null,
         route: 'duel',
       });
       return;
@@ -814,6 +826,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     onlineFormat: '1v1',
     onlineBackend: getConfiguredWorkerUrl() ? 'cloudflare' : 'peerjs',
     roomIsPublic: false,
+    isSpectator: false,
+    spectatorCount: 0,
+    turnTimerSeconds: 0,
+    turnDeadlineMs: null,
     publicRooms: [],
     loadingPublicRooms: false,
     lobbySeats: [],
@@ -1030,6 +1046,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           onlineBackend: 'cloudflare',
           onlineFormat: format,
           roomIsPublic: isPublic,
+          isSpectator: false,
+          spectatorCount: 0,
+          turnTimerSeconds: isPublic ? 90 : 0,
+          turnDeadlineMs: null,
           lobbySeats: initialSeats,
           chatMessages: [],
           cpuPlayerIds: [],
@@ -1120,6 +1140,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           mode: 'online-guest',
           onlineBackend: 'cloudflare',
           onlineFormat: '1v1',
+          isSpectator: false,
+          spectatorCount: 0,
+          turnDeadlineMs: null,
           lobbySeats: [],
           chatMessages: [],
           roomCode: code,
@@ -1165,10 +1188,64 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
     },
 
+    spectateOnlineRoom: (rawCode) => {
+      const code = rawCode.trim().toUpperCase();
+      if (!code) {
+        pushToast('Enter a room code to watch.', 'error');
+        return;
+      }
+      const workerUrl = getConfiguredWorkerUrl();
+      if (!workerUrl) {
+        pushToast('Live Spectating requires the Cloudflare backend.', 'error');
+        return;
+      }
+      clearCpuTimer();
+      activeTransport?.dispose();
+      activeTransport = null;
+      activeWsTransport?.dispose();
+      activeWsTransport = null;
+      hostCanonicalState = null;
+
+      const ws = new RitualWsTransport({
+        onStatusChange: (status, detail) =>
+          set({ connectionStatus: status, connectionDetail: detail ?? '' }),
+        onMessage: handleCloudflareMessage,
+      });
+      activeWsTransport = ws;
+      set({
+        mode: 'online-guest',
+        onlineBackend: 'cloudflare',
+        onlineFormat: '1v1',
+        isSpectator: true,
+        spectatorCount: 0,
+        turnDeadlineMs: null,
+        lobbySeats: [],
+        chatMessages: [],
+        roomCode: code,
+        remoteGuestInfo: null,
+        viewState: null,
+        localViewerId: '__spectator__',
+        route: 'lobby',
+      });
+      ws.connect(workerUrl, code, 'spectator', '1v1', {
+        type: 'HELLO',
+        playerName: get().playerName || 'Spectator',
+        deckCards: {},
+        reconnectToken: guestReconnectToken,
+      });
+    },
+
     setRoomPublic: (isPublic) => {
       set({ roomIsPublic: isPublic });
       if (activeWsTransport && get().mode === 'online-host') {
         activeWsTransport.send({ type: 'SET_ROOM_PUBLIC', isPublic });
+      }
+    },
+
+    setTurnTimer: (seconds) => {
+      set({ turnTimerSeconds: seconds });
+      if (activeWsTransport && get().mode === 'online-host') {
+        activeWsTransport.send({ type: 'SET_TURN_TIMER', seconds });
       }
     },
 
@@ -1315,6 +1392,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     dispatchGameAction: (action, actorOverride) => {
       const s = get();
+      if (s.isSpectator) return;
       if (activeWsTransport && (s.mode === 'online-host' || s.mode === 'online-guest')) {
         const sent = activeWsTransport.send({ type: 'GAME_INTENT', action });
         if (!sent) pushToast('Reconnecting to Cloudflare room...', 'error');
@@ -1429,6 +1507,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set({
         mode: 'none',
         onlineFormat: '1v1',
+        isSpectator: false,
+        spectatorCount: 0,
+        turnTimerSeconds: 0,
+        turnDeadlineMs: null,
         lobbySeats: [],
         chatMessages: [],
         cpuPlayerIds: [],

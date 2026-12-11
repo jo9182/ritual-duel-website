@@ -13,6 +13,7 @@ export const TableOverrideDrawer: React.FC<{
   sendPing: (doodle: string) => void;
 }> = ({ viewState, selfId, oppId, dispatch, sendPing }) => {
   const showDoodlePings = useGameStore((s) => s.settings.showDoodlePings);
+  const isSpectator = useGameStore((s) => s.isSpectator);
   const chatMessages = useGameStore((s) => s.chatMessages);
   const sendChatMessage = useGameStore((s) => s.sendChatMessage);
   const [tab, setTab] = useState<'log' | 'elements' | 'override'>('log');
@@ -85,7 +86,7 @@ export const TableOverrideDrawer: React.FC<{
   const handleSendChat = () => {
     const trimmed = chatText.trim();
     if (!trimmed) return;
-    sendChatMessage(trimmed, is2v2 ? chatChannel : 'all');
+    sendChatMessage(trimmed, !isSpectator && is2v2 ? chatChannel : 'all');
     setChatText('');
   };
 
@@ -98,9 +99,11 @@ export const TableOverrideDrawer: React.FC<{
         <button className={`folio-tab ${tab === 'elements' ? 'active' : ''}`} onClick={() => setTab('elements')}>
           Elements
         </button>
-        <button className={`folio-tab ${tab === 'override' ? 'active' : ''}`} onClick={() => setTab('override')}>
-          Table Override
-        </button>
+        {!isSpectator && (
+          <button className={`folio-tab ${tab === 'override' ? 'active' : ''}`} onClick={() => setTab('override')}>
+            Table Override
+          </button>
+        )}
       </div>
 
       {tab === 'log' && (
@@ -157,7 +160,7 @@ export const TableOverrideDrawer: React.FC<{
 
           {/* Built-in Duelist Chat (All Chat + Private 2v2 Team Chat) */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid var(--ink-hairline)', paddingTop: 6 }}>
-            {is2v2 && (
+            {is2v2 && !isSpectator && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button
                   type="button"

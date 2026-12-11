@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Dices, Eye, Flag, LogOut, RefreshCw, Scissors, Settings, Shield, Swords, X } from 'lucide-react';
+import { ArrowRight, Clock, Dices, Eye, Flag, LogOut, RefreshCw, Scissors, Settings, Shield, Swords, X } from 'lucide-react';
 import { playTableSfx } from '../../audio/tableSfx';
 import { CARD_BY_ID } from '../../data/cardLoader';
 import { KEYWORD_GLOSSARY } from '../../data/keywords';
@@ -36,6 +36,9 @@ export const DuelTable: React.FC = () => {
     mode,
     cpuThinking,
     roomCode,
+    isSpectator,
+    spectatorCount,
+    turnDeadlineMs,
     localViewerId,
     switchHotseatSeat,
     dispatchGameAction,
@@ -65,6 +68,14 @@ export const DuelTable: React.FC = () => {
   const [slotChoice, setSlotChoice] = useState<number | null>(null);
   const [phaseStamp, setPhaseStamp] = useState<{ id: number; text: string } | null>(null);
   const [callouts, setCallouts] = useState<{ id: string; text: string; kind: 'damage' | 'trap' }[]>([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!turnDeadlineMs) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 500);
+    return () => clearInterval(id);
+  }, [turnDeadlineMs]);
 
   const lastLogIdRef = useRef<string | null>(null);
   const lastPhaseKeyRef = useRef<string | null>(null);
@@ -173,7 +184,7 @@ export const DuelTable: React.FC = () => {
         setSelectedSummonOwnerId(null);
         setDissipationSelection([]);
       } else if (e.key === ' ') {
-        const myTurnNow = getActivePlayerId(viewState) === localViewerId;
+        const myTurnNow = !isSpectator && getActivePlayerId(viewState) === localViewerId;
         const canAdvNow =
           myTurnNow &&
           !viewState.pendingCombat &&
@@ -196,11 +207,13 @@ export const DuelTable: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [viewState, localViewerId, openPile, dispatchGameAction]);
+  }, [viewState, localViewerId, isSpectator, openPile, dispatchGameAction]);
 
   if (!viewState) return null;
 
-  const selfId = viewState.viewerId;
+  const selfId = viewState.players[viewState.viewerId]
+    ? viewState.viewerId
+    : viewState.turnOrder[0];
   const is2v2 = viewState.format === '2v2';
   const self = viewState.players[selfId];
   const selfTeamId: TeamId = self.teamId ?? 'teamA';
@@ -215,7 +228,7 @@ export const DuelTable: React.FC = () => {
   const opp2 = opponentIds[1] ? viewState.players[opponentIds[1]] : null;
 
   const activePlayerId = getActivePlayerId(viewState);
-  const isMyTurn = activePlayerId === selfId;
+  const isMyTurn = !isSpectator && activePlayerId === selfId;
   const selfRitualLevel = getRitualLevel(self, viewState);
   const oppRitualLevel = getRitualLevel(opp, viewState);
 
@@ -239,7 +252,7 @@ export const DuelTable: React.FC = () => {
     self.summonZone && !isHiddenCard(self.summonZone) ? CARD_BY_ID[self.summonZone.cardId] : null;
   const dissipationMax = selfSummonDef ? getEffectiveDissipation(self, selfSummonDef, viewState) : 1;
 
-  const awaitingMyBlock = Boolean(
+  const awaitingMyBlock = !isSpectator && Boolean(
     viewState.pendingCombat?.awaitingBlockDecisionFrom &&
       areAllies(viewState, viewState.pendingCombat.awaitingBlockDecisionFrom, selfId)
   );
@@ -602,6 +615,59 @@ export const DuelTable: React.FC = () => {
           <span className="marginalia">
             Turn {viewState.turnNumber} · {mode.startsWith('online') ? `Room ${roomCode}` : mode.toUpperCase()}
           </span>
+          {isSpectator && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '2px 7px',
+                borderRadius: 4,
+                background: 'var(--wax-crimson)',
+                color: '#fff',
+                fontFamily: 'var(--font-display)',
+                fontSize: '0.72rem',
+                letterSpacing: '0.04em',
+              }}
+            >
+              <Eye size={12} /> SPECTATING LIVE
+            </span>
+          )}
+          {spectatorCount > 0 && (
+            <span
+              className="marginalia"
+              title={`${spectatorCount} live spectator${spectatorCount === 1 ? '' : 's'} watching`}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: '0.8rem' }}
+            >
+              <Eye size={13} /> {spectatorCount}
+            </span>
+          )}
+          {turnDeadlineMs && viewState.phase !== 'GAME_OVER' && (() => {
+            const remSec = Math.max(0, Math.ceil((turnDeadlineMs - nowMs) / 1000));
+            const mins = Math.floor(remSec / 60);
+            const secs = String(remSec % 60).padStart(2, '0');
+            const urgent = remSec <= 15;
+            return (
+              <span
+                title="Turn timer: auto-passes when it reaches 0:00"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '2px 7px',
+                  borderRadius: 4,
+                  border: `1.5px solid ${urgent ? 'var(--wax-crimson)' : 'var(--ink-iron)'}`,
+                  background: urgent ? 'rgba(139, 30, 30, 0.14)' : 'rgba(255, 250, 238, 0.85)',
+                  color: urgent ? 'var(--wax-crimson)' : 'var(--ink-black)',
+                  fontFamily: 'var(--font-display)',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                }}
+              >
+                <Clock size={12} /> {mins}:{secs}
+              </span>
+            );
+          })()}
         </div>
 
         {/* Wax-seal Phase Rail */}
@@ -678,7 +744,7 @@ export const DuelTable: React.FC = () => {
             </button>
           )}
 
-          {viewState.phase !== 'GAME_OVER' &&
+          {!isSpectator && viewState.phase !== 'GAME_OVER' &&
             (confirmConcede ? (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <span className="marginalia" style={{ color: 'var(--wax-crimson)', fontWeight: 700 }}>
@@ -1651,7 +1717,8 @@ export const DuelTable: React.FC = () => {
             </div>
           )}
 
-          {/* Player's Hand Tray */}
+          {/* Player's Hand Tray (hidden in Spectator Mode) */}
+          {!isSpectator && (
           <section className="hand-tray">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.92rem' }}>
@@ -1715,9 +1782,10 @@ export const DuelTable: React.FC = () => {
             </div>
             </div>
           </section>
+          )}
 
           {/* 2v2 Ally Hand Peek Strip (teammates can see each other's hand!) */}
-          {is2v2 && ally && (
+          {!isSpectator && is2v2 && ally && (
             <section className="ally-hand-strip">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                 <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.84rem', color: '#1a5e63' }}>
