@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Bot, Eye, Globe, Hammer, Layers, RefreshCw, Settings, SlidersHorizontal, Swords, Trophy, Users, Zap } from 'lucide-react';
+import { BookOpen, Bot, Eye, Globe, GraduationCap, Hammer, Layers, RefreshCw, Settings, SlidersHorizontal, Swords, Trophy, Users, Zap } from 'lucide-react';
 import { MARGIN_NOTES } from '../data/marginNotes';
 import { CpuDifficulty } from '../engine/cpuAi';
 import { summarizeCustomRules } from '../engine/state';
@@ -23,6 +23,7 @@ export const LandingGrimoire: React.FC = () => {
     refreshPublicRooms,
     startLocalMatch,
     startCpuMatch,
+    startTutorialMatch,
     start2v2LocalMatch,
     start2v2CpuMatch,
     cpuDifficulty,
@@ -603,6 +604,13 @@ export const LandingGrimoire: React.FC = () => {
           </button>
           <button className="ink-btn" onClick={() => setRoute('rulebook')}>
             <BookOpen size={16} /> Rulebook
+          </button>
+          <button
+            className="ink-btn"
+            onClick={startTutorialMatch}
+            title="Play a guided 7-step first duel against an Apprentice CPU"
+          >
+            <GraduationCap size={16} /> Guided Tutorial
           </button>
           <button className="ink-btn" onClick={() => setRoute('records')}>
             <Trophy size={16} /> Hall of Records

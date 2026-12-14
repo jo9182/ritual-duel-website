@@ -26,6 +26,7 @@ import { CardBack, RitualCard } from '../card/RitualCard';
 import { HexagramField } from './HexagramField';
 import { PentagramField } from './PentagramField';
 import { TableOverrideDrawer } from './TableOverrideDrawer';
+import { TutorialCoachBanner } from './TutorialCoachBanner';
 import './DuelTable.css';
 
 const PHASES: GamePhase[] = ['DRAW', 'RESTORATION', 'LAY', 'COMBAT', 'END'];
@@ -40,6 +41,10 @@ export const DuelTable: React.FC = () => {
     spectatorCount,
     turnDeadlineMs,
     chatMessages,
+    tutorialActive,
+    tutorialStepIndex,
+    advanceTutorialStep,
+    dismissTutorial,
     localViewerId,
     switchHotseatSeat,
     dispatchGameAction,
@@ -838,6 +843,15 @@ export const DuelTable: React.FC = () => {
       {/* Main Grid: Playmat + Side Folio */}
       <div className="duel-main-grid">
         <main className="parchment-sheet playmat-arena">
+          {tutorialActive && (
+            <TutorialCoachBanner
+              viewState={viewState}
+              selfId={selfId}
+              stepIndex={tutorialStepIndex}
+              onAdvanceStep={advanceTutorialStep}
+              onDismiss={dismissTutorial}
+            />
+          )}
           {/* Waiting on Opponent Effect Resolution Banner */}
           {viewState.pendingEffect && viewState.pendingEffect.playerId !== selfId && (
             <div className="context-action-bar" style={{ background: '#f5efe0' }}>

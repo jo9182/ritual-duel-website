@@ -200,6 +200,8 @@ interface GameStoreState {
   turnTimerSeconds: 0 | 60 | 90;
   turnDeadlineMs: number | null;
   matchRules: MatchRules;
+  tutorialActive: boolean;
+  tutorialStepIndex: number;
   publicRooms: PublicRoomSummary[];
   loadingPublicRooms: boolean;
   lobbySeats: LobbySeatInfo[];
@@ -230,6 +232,9 @@ interface GameStoreState {
   // Session actions
   startLocalMatch: (mode: 'hotseat' | 'solo', p1DeckId: string, p2DeckId: string, p1Name?: string, p2Name?: string) => void;
   startCpuMatch: (playerDeckId: string, cpuDeckId: string, difficulty?: CpuDifficulty) => void;
+  startTutorialMatch: () => void;
+  advanceTutorialStep: () => void;
+  dismissTutorial: () => void;
   start2v2LocalMatch: (mode: 'hotseat' | 'solo', deckIds: [string, string, string, string]) => void;
   start2v2CpuMatch: (deckIds: [string, string, string, string], difficulty?: CpuDifficulty) => void;
   hostOnlineRoom: (format?: GameFormat, isPublic?: boolean) => void;
@@ -847,6 +852,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     turnTimerSeconds: 0,
     turnDeadlineMs: null,
     matchRules: { ...DEFAULT_MATCH_RULES },
+    tutorialActive: false,
+    tutorialStepIndex: 0,
     publicRooms: [],
     loadingPublicRooms: false,
     lobbySeats: [],
@@ -941,6 +948,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         cpuDifficulty: diff,
         cpuThinking: false,
         cpuPlayerIds: ['cpu'],
+        tutorialActive: false,
+        tutorialStepIndex: 0,
         lastMatchDecks: { p1DeckId: d1.id, p2DeckId: d2.id },
         rematchRequestedBy: null,
         localViewerId: 'p1',
@@ -951,6 +960,49 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
       scheduleCpuStepIfNeeded();
     },
+
+    startTutorialMatch: () => {
+      clearCpuTimer();
+      activeTransport?.dispose();
+      activeTransport = null;
+      activeWsTransport?.dispose();
+      activeWsTransport = null;
+      const decks = get().decks;
+      const p1Deck = decks[0] ?? PRESET_DECKS[0];
+      const cpuDeck = decks[1] ?? PRESET_DECKS[1] ?? p1Deck;
+      const canonical = createInitialGameState({
+        matchId: `tutorial-${Date.now()}`,
+        format: '1v1',
+        rules: { ...DEFAULT_MATCH_RULES },
+        skipSetup: true,
+        players: [
+          { id: 'p1', name: get().playerName || 'Apprentice Wizard', deckCards: p1Deck.cards },
+          { id: 'cpu', name: 'Apprentice Dummy (Guide CPU)', deckCards: cpuDeck.cards },
+        ],
+      });
+      hostCanonicalState = canonical;
+      set({
+        mode: 'cpu',
+        cpuDifficulty: 'casual',
+        cpuThinking: false,
+        cpuPlayerIds: ['cpu'],
+        tutorialActive: true,
+        tutorialStepIndex: 0,
+        lastMatchDecks: { p1DeckId: p1Deck.id, p2DeckId: cpuDeck.id },
+        rematchRequestedBy: null,
+        localViewerId: 'p1',
+        viewState: sanitizeStateForPlayer(canonical, 'p1'),
+        route: 'duel',
+        connectionStatus: 'idle',
+        connectionDetail: '',
+      });
+      scheduleCpuStepIfNeeded();
+    },
+
+    advanceTutorialStep: () =>
+      set((s) => ({ tutorialStepIndex: Math.min(6, s.tutorialStepIndex + 1) })),
+
+    dismissTutorial: () => set({ tutorialActive: false }),
 
     start2v2LocalMatch: (mode, deckIds) => {
       clearCpuTimer();
@@ -1557,6 +1609,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         spectatorCount: 0,
         turnTimerSeconds: 0,
         turnDeadlineMs: null,
+        tutorialActive: false,
+        tutorialStepIndex: 0,
         lobbySeats: [],
         chatMessages: [],
         cpuPlayerIds: [],
