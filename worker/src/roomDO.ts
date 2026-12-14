@@ -8,6 +8,7 @@ import {
   DEFAULT_MATCH_RULES,
   GameFormat,
   GameState,
+  isFfaFormat,
   MatchRules,
   normalizeMatchRules,
   PlayerId,
@@ -69,6 +70,14 @@ function makeInitialSeats(format: GameFormat): LobbySeatInfo[] {
       { seatId: 'b1', teamId: 'teamB', kind: 'empty', name: 'Open Seat (Rival 1)' },
       { seatId: 'b2', teamId: 'teamB', kind: 'empty', name: 'Open Seat (Rival 2)' },
     ];
+  }
+  if (format === 'ffa3' || format === 'ffa4') {
+    const count = format === 'ffa4' ? 4 : 3;
+    return Array.from({ length: count }, (_, idx) => ({
+      seatId: `p${idx + 1}`,
+      kind: 'empty' as const,
+      name: idx === 0 ? 'Open Seat (Host)' : `Open Seat (Wizard ${idx + 1})`,
+    }));
   }
   return [
     { seatId: 'host', kind: 'empty', name: 'Host' },
@@ -224,12 +233,26 @@ export class RitualRoomDO extends DurableObject<Env> {
       const p = gs.players[pid];
       const isWinner =
         gs.winnerId === pid || (gs.format === '2v2' && p.teamId !== undefined && gs.winnerId === p.teamId);
+      const seatDeck = this.room!.decksBySeat[pid]?.deckCards;
+      const deckCardIds = seatDeck
+        ? Object.keys(seatDeck).filter((cid) => (seatDeck[cid] ?? 0) > 0)
+        : Array.from(
+            new Set([
+              ...p.deck.map((c) => c.cardId),
+              ...p.hand.map((c) => c.cardId),
+              ...p.cemetery.map((c) => c.cardId),
+              ...p.abyss.map((c) => c.cardId),
+              ...(p.summonZone ? [p.summonZone.cardId] : []),
+              ...p.ritualZones.filter((s): s is NonNullable<typeof s> => s !== null).map((s) => s.cardId),
+            ])
+          );
       return {
         name: p.name,
         teamId: p.teamId ?? null,
         isWinner,
         isCpu: this.room!.cpuPlayerIds.includes(pid),
         finalFortitude: p.fortitude,
+        deckCardIds,
       };
     });
 
@@ -281,7 +304,9 @@ export class RitualRoomDO extends DurableObject<Env> {
     const roleParam = url.searchParams.get('role');
     const role: 'host' | 'guest' | 'spectator' =
       roleParam === 'host' ? 'host' : roleParam === 'spectator' ? 'spectator' : 'guest';
-    const format: GameFormat = url.searchParams.get('format') === '2v2' ? '2v2' : '1v1';
+    const fmtRaw = url.searchParams.get('format');
+    const format: GameFormat =
+      fmtRaw === '2v2' || fmtRaw === 'ffa3' || fmtRaw === 'ffa4' ? fmtRaw : '1v1';
     const isPublic = url.searchParams.get('public') === '1';
 
     if (role === 'host') {
@@ -535,7 +560,7 @@ export class RitualRoomDO extends DurableObject<Env> {
       if (!assignedSeatId) {
         if (att.role === 'host' && (!room.hostToken || room.hostToken === msg.reconnectToken)) {
           room.hostToken = msg.reconnectToken;
-          assignedSeatId = room.format === '2v2' ? 'a1' : 'host';
+          assignedSeatId = room.format === '2v2' ? 'a1' : isFfaFormat(room.format) ? 'p1' : 'host';
         } else {
           const openSeat = room.seats.find((s) => s.kind === 'empty');
           if (!openSeat) {
@@ -549,7 +574,7 @@ export class RitualRoomDO extends DurableObject<Env> {
         }
       }
 
-      const isHostSeat = assignedSeatId === 'host' || assignedSeatId === 'a1';
+      const isHostSeat = assignedSeatId === 'host' || assignedSeatId === 'a1' || assignedSeatId === 'p1';
       room.decksBySeat[assignedSeatId] = {
         name: msg.playerName,
         deckCards: msg.deckCards,
@@ -617,7 +642,7 @@ export class RitualRoomDO extends DurableObject<Env> {
       return;
     }
 
-    if (msg.type === 'REQUEST_SEAT_SWAP' && att.seatId && room.format === '2v2' && !room.gameState) {
+    if (msg.type === 'REQUEST_SEAT_SWAP' && att.seatId && room.format !== '1v1' && !room.gameState) {
       const fromIdx = room.seats.findIndex((s) => s.seatId === att.seatId);
       const toIdx = room.seats.findIndex((s) => s.seatId === msg.targetSeatId && s.kind === 'empty');
       if (fromIdx < 0 || toIdx < 0 || att.role === 'host') return;
@@ -643,7 +668,7 @@ export class RitualRoomDO extends DurableObject<Env> {
       return;
     }
 
-    if (msg.type === 'TOGGLE_CPU_SEAT' && att.role === 'host' && room.format === '2v2' && !room.gameState) {
+    if (msg.type === 'TOGGLE_CPU_SEAT' && att.role === 'host' && room.format !== '1v1' && !room.gameState) {
       const tag = room.cpuDifficulty === 'casual' ? 'Hermit' : 'Archmage';
       const defaultCpuDeck = PRESET_DECKS[1] ?? PRESET_DECKS[0];
       const deckCount = countCards(defaultCpuDeck.cards);
@@ -711,7 +736,12 @@ export class RitualRoomDO extends DurableObject<Env> {
       }
       const fallbackDeck = PRESET_DECKS[1] ?? PRESET_DECKS[0];
       const cpuIds: PlayerId[] = [];
-      const orderedIds: PlayerId[] = room.format === '2v2' ? ['a1', 'b1', 'a2', 'b2'] : ['host', 'guest'];
+      const orderedIds: PlayerId[] =
+        room.format === '2v2'
+          ? ['a1', 'b1', 'a2', 'b2']
+          : isFfaFormat(room.format)
+            ? room.seats.map((s) => s.seatId)
+            : ['host', 'guest'];
       const players = orderedIds.map((sid) => {
         const seat = room.seats.find((s) => s.seatId === sid)!;
         if (seat.kind === 'cpu') {

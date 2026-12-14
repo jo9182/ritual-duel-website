@@ -20,7 +20,7 @@ import {
   isCombatUnlocked,
 } from '../../engine/queries';
 import { getAttackPreview, getHandPlayOptions } from '../../engine/playability';
-import { CombatTargetRef, GamePhase, isHiddenCard, PlayerId, summarizeCustomRules, TeamId } from '../../engine/state';
+import { CombatTargetRef, formatLabel, GamePhase, isFfaFormat, isHiddenCard, PlayerId, summarizeCustomRules, TeamId } from '../../engine/state';
 import { useGameStore } from '../../store/gameStore';
 import { CardBack, RitualCard } from '../card/RitualCard';
 import { HexagramField } from './HexagramField';
@@ -79,9 +79,12 @@ export const DuelTable: React.FC = () => {
   const [slotChoice, setSlotChoice] = useState<number | null>(null);
   const [phaseStamp, setPhaseStamp] = useState<{ id: number; text: string } | null>(null);
   const [callouts, setCallouts] = useState<{ id: string; text: string; kind: 'damage' | 'trap' }[]>([]);
+  const [arenaJuice, setArenaJuice] = useState<'none' | 'shake' | 'lunge'>('none');
+  const [trapFlashText, setTrapFlashText] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [mobileFolioOpen, setMobileFolioOpen] = useState(false);
   const [replayPlaying, setReplayPlaying] = useState(false);
+  const [focusedFfaOppId, setFocusedFfaOppId] = useState<PlayerId | null>(null);
   const [seenChatCount, setSeenChatCount] = useState(0);
 
   useEffect(() => {
@@ -128,22 +131,29 @@ export const DuelTable: React.FC = () => {
     const sfxOn = settings.enableSfx;
     const newCallouts: { id: string; text: string; kind: 'damage' | 'trap' }[] = [];
     let playedSfx = false;
+    let triggerShake = false;
+    let triggerLunge = false;
+    let trapBanner: string | null = null;
 
     for (const entry of fresh) {
       if (entry.text.includes('💥')) {
         newCallouts.push({ id: `${entry.id}-ov`, text: entry.text, kind: 'damage' });
+        triggerShake = true;
         if (!playedSfx) {
           playTableSfx('combatHit', sfxOn);
           playedSfx = true;
         }
       } else if (entry.text.includes('🪤 TRAP')) {
         newCallouts.push({ id: `${entry.id}-tr`, text: entry.text, kind: 'trap' });
+        triggerShake = true;
+        trapBanner = '🪤 TRAP TRIGGERED!';
         if (!playedSfx) {
           playTableSfx('trapSnap', sfxOn);
           playedSfx = true;
         }
       } else if (!playedSfx) {
         if (entry.text.includes('⚔️') || entry.text.includes('shatters')) {
+          triggerLunge = true;
           playTableSfx('combatHit', sfxOn);
           playedSfx = true;
         } else if (entry.text.includes('🎲')) {
@@ -162,6 +172,15 @@ export const DuelTable: React.FC = () => {
           playedSfx = true;
         }
       }
+    }
+
+    if (triggerShake || triggerLunge) {
+      setArenaJuice(triggerShake ? 'shake' : 'lunge');
+      setTimeout(() => setArenaJuice('none'), 400);
+    }
+    if (trapBanner) {
+      setTrapFlashText(trapBanner);
+      setTimeout(() => setTrapFlashText(null), 1550);
     }
 
     if (newCallouts.length > 0) {
@@ -246,6 +265,7 @@ export const DuelTable: React.FC = () => {
     ? viewState.viewerId
     : viewState.turnOrder[0];
   const is2v2 = viewState.format === '2v2';
+  const isFfa = isFfaFormat(viewState.format);
   const self = viewState.players[selfId];
   const selfTeamId: TeamId = self.teamId ?? 'teamA';
   const oppTeamId: TeamId = selfTeamId === 'teamA' ? 'teamB' : 'teamA';
@@ -254,9 +274,12 @@ export const DuelTable: React.FC = () => {
     : null;
   const ally = allyId ? viewState.players[allyId] : null;
   const opponentIds = getOpponentIds(viewState, selfId);
-  const oppId = opponentIds[0] ?? selfId;
+  const allOtherIds = viewState.turnOrder.filter((id) => id !== selfId);
+  const oppId = isFfa
+    ? (focusedFfaOppId && allOtherIds.includes(focusedFfaOppId) ? focusedFfaOppId : opponentIds[0] ?? allOtherIds[0] ?? selfId)
+    : opponentIds[0] ?? selfId;
   const opp = viewState.players[oppId];
-  const opp2 = opponentIds[1] ? viewState.players[opponentIds[1]] : null;
+  const opp2 = is2v2 && opponentIds[1] ? viewState.players[opponentIds[1]] : null;
 
   const activePlayerId = getActivePlayerId(viewState);
   const isMyTurn = !isSpectator && activePlayerId === selfId;
@@ -641,7 +664,7 @@ export const DuelTable: React.FC = () => {
             <LogOut size={15} /> Leave
           </button>
           <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.15rem' }}>
-            {is2v2 ? '⬡ RITUAL DUEL 2v2' : 'RITUAL DUEL'}
+            {viewState.format === '1v1' ? 'RITUAL DUEL' : `RITUAL DUEL · ${formatLabel(viewState.format)}`}
           </strong>
           <span className="marginalia">
             Turn {viewState.turnNumber} · {mode.startsWith('online') ? `Room ${roomCode}` : mode.toUpperCase()}
@@ -764,7 +787,7 @@ export const DuelTable: React.FC = () => {
             <Settings size={15} />
           </button>
           {(mode === 'hotseat' || mode === 'solo') && (
-            is2v2 ? (
+            is2v2 || isFfa ? (
               <div className="seat-switcher-bar" title="Switch active viewer seat">
                 {viewState.turnOrder.map((pid) => {
                   const p = viewState.players[pid];
@@ -858,7 +881,12 @@ export const DuelTable: React.FC = () => {
 
       {/* Main Grid: Playmat + Side Folio */}
       <div className="duel-main-grid">
-        <main className="parchment-sheet playmat-arena">
+        <main
+          className={`parchment-sheet playmat-arena${
+            arenaJuice === 'shake' ? ' hit-shake' : arenaJuice === 'lunge' ? ' attack-lunge' : ''
+          }`}
+        >
+          {trapFlashText && <div className="trap-flash-banner">{trapFlashText}</div>}
           {replayFrames && (
             <div
               style={{
@@ -1149,7 +1177,52 @@ export const DuelTable: React.FC = () => {
             </div>
           )}
 
-          {/* Opponent's Board: 2v2 Shared Hexagram OR 1v1 Pentagram/Compact Strip */}
+          {/* Free-For-All Rival Switcher Strip (1v1v1 & 1v1v1v1) */}
+          {isFfa && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                flexWrap: 'wrap',
+                padding: '0.45rem 0.65rem',
+                background: 'rgba(255, 250, 238, 0.78)',
+                border: '1.5px solid var(--ink-iron)',
+                borderRadius: 4,
+              }}
+            >
+              <span style={{ fontFamily: 'var(--font-display)', fontSize: '0.76rem', color: 'var(--ink-sepia)' }}>
+                RIVALS (CLICK TO VIEW/ATTACK):
+              </span>
+              {allOtherIds.map((rid) => {
+                const rp = viewState.players[rid];
+                if (!rp) return null;
+                const isFocused = rid === oppId;
+                const isTurnNow = rid === activePlayerId;
+                const rLv = getRitualLevel(rp, viewState);
+                return (
+                  <button
+                    key={rid}
+                    type="button"
+                    className={`ink-btn ${isFocused ? 'ink-btn-primary' : 'ink-btn-ghost'}`}
+                    style={{
+                      fontSize: '0.78rem',
+                      padding: '0.25rem 0.6rem',
+                      opacity: rp.eliminated ? 0.52 : 1,
+                      borderColor: isTurnNow ? 'var(--wax-crimson)' : undefined,
+                      textDecoration: rp.eliminated ? 'line-through' : 'none',
+                    }}
+                    onClick={() => setFocusedFfaOppId(rid)}
+                  >
+                    {isTurnNow ? '★ ' : ''}
+                    {rp.name} · {rp.eliminated ? '💀 OUT' : `${rp.fortitude} HP · R${rLv}`}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Opponent's Board: 2v2 Shared Hexagram OR 1v1/FFA Pentagram/Compact Strip */}
           {is2v2 && opp2 ? (
             <HexagramField
               viewState={viewState}

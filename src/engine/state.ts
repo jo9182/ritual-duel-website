@@ -1,8 +1,19 @@
 import { CardDefinition, Element } from '../types/card';
 
 export type PlayerId = string;
-export type GameFormat = '1v1' | '2v2';
+export type GameFormat = '1v1' | '2v2' | 'ffa3' | 'ffa4';
 export type TeamId = 'teamA' | 'teamB';
+
+export function isFfaFormat(format: GameFormat): boolean {
+  return format === 'ffa3' || format === 'ffa4';
+}
+
+export function formatLabel(format: GameFormat): string {
+  if (format === '2v2') return '⬡ 2v2';
+  if (format === 'ffa3') return '1v1v1 FFA';
+  if (format === 'ffa4') return '1v1v1v1 FFA';
+  return '1v1';
+}
 
 export type DamageBleedMode = 'all-faceup' | 'summon-only' | 'none';
 export type DirectAttackMode = 'off' | 'empty-board' | 'always';
@@ -133,6 +144,7 @@ export interface PlayerState {
   id: PlayerId;
   name: string;
   teamId?: TeamId;
+  eliminated?: boolean;
   fortitude: number;
   deck: CardInstance[];
   hand: CardInstance[];
@@ -155,6 +167,7 @@ export interface SanitizedPlayerState {
   id: PlayerId;
   name: string;
   teamId?: TeamId;
+  eliminated?: boolean;
   fortitude: number;
   deckCount: number;
   /** Full deck is only included for own player (so Call/Transform search works) or empty for opponent */

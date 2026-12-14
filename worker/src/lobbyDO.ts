@@ -15,6 +15,11 @@ export interface PublicRoomSummary {
 
 const ROOM_TTL_MS = 20 * 60 * 1000;
 
+function parseFormat(raw: string): GameFormat {
+  if (raw === '2v2' || raw === 'ffa3' || raw === 'ffa4') return raw;
+  return '1v1';
+}
+
 /**
  * Lightweight SQLite Durable Object tracking open public Ritual Duel lobbies
  * and live public matches (for Quick Match and Live Spectating).
@@ -121,7 +126,7 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
 
     return rows.map((r) => ({
       roomCode: r.room_code,
-      format: r.format === '2v2' ? '2v2' : '1v1',
+      format: parseFormat(r.format),
       hostName: r.host_name,
       filledSeats: r.filled_seats,
       maxSeats: r.max_seats,
@@ -158,7 +163,7 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
     const r = rows[0];
     return {
       roomCode: r.room_code,
-      format: r.format === '2v2' ? '2v2' : '1v1',
+      format: parseFormat(r.format),
       hostName: r.host_name,
       filledSeats: r.filled_seats,
       maxSeats: r.max_seats,

@@ -17,6 +17,7 @@ import {
   GameAction,
   GameFormat,
   GameState,
+  isFfaFormat,
   MatchRules,
   normalizeMatchRules,
   PlayerId,
@@ -138,6 +139,14 @@ function makeInitial2v2Seats(hostName: string, hostDeckCount: number): LobbySeat
   ];
 }
 
+function makeInitialFfaSeats(count: 3 | 4, hostName: string, hostDeckCount: number): LobbySeatInfo[] {
+  return Array.from({ length: count }, (_, idx) =>
+    idx === 0
+      ? { seatId: 'p1', kind: 'host' as const, name: hostName, deckCount: hostDeckCount }
+      : { seatId: `p${idx + 1}`, kind: 'empty' as const, name: `Open Seat (Wizard ${idx + 1})` }
+  );
+}
+
 function clearCpuTimer(): void {
   if (cpuTimerId !== null) {
     clearTimeout(cpuTimerId);
@@ -243,6 +252,8 @@ interface GameStoreState {
   closeReplay: () => void;
   start2v2LocalMatch: (mode: 'hotseat' | 'solo', deckIds: [string, string, string, string]) => void;
   start2v2CpuMatch: (deckIds: [string, string, string, string], difficulty?: CpuDifficulty) => void;
+  startFfaLocalMatch: (mode: 'hotseat' | 'solo', count: 3 | 4, deckIds: string[]) => void;
+  startFfaCpuMatch: (count: 3 | 4, deckIds: string[], difficulty?: CpuDifficulty) => void;
   hostOnlineRoom: (format?: GameFormat, isPublic?: boolean) => void;
   joinOnlineRoom: (roomCode: string) => void;
   spectateOnlineRoom: (roomCode: string) => void;
@@ -1147,6 +1158,89 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       scheduleCpuStepIfNeeded();
     },
 
+    startFfaLocalMatch: (mode, count, deckIds) => {
+      clearCpuTimer();
+      activeTransport?.dispose();
+      activeTransport = null;
+      const decks = get().decks;
+      const resolve = (id: string | undefined, fallbackIdx: number) =>
+        decks.find((d) => d.id === id) ?? decks[fallbackIdx % decks.length] ?? decks[0];
+      const format: GameFormat = count === 4 ? 'ffa4' : 'ffa3';
+      const players = Array.from({ length: count }, (_, idx) => {
+        const d = resolve(deckIds[idx], idx);
+        return {
+          id: `p${idx + 1}`,
+          name: idx === 0 ? get().playerName || 'Wizard 1' : `Wizard ${idx + 1}`,
+          deckCards: d.cards,
+        };
+      });
+      const canonical = createInitialGameState({
+        matchId: `local-${format}-${Date.now()}`,
+        format,
+        rules: get().matchRules,
+        skipSetup: mode === 'solo',
+        players,
+      });
+      hostCanonicalState = canonical;
+      set({
+        mode,
+        cpuThinking: false,
+        cpuPlayerIds: [],
+        tutorialActive: false,
+        lastMatchDecks: { p1DeckId: resolve(deckIds[0], 0).id, p2DeckId: resolve(deckIds[1], 1).id },
+        rematchRequestedBy: null,
+        localViewerId: 'p1',
+        viewState: sanitizeStateForPlayer(canonical, 'p1'),
+        route: 'duel',
+        connectionStatus: 'idle',
+        connectionDetail: '',
+      });
+    },
+
+    startFfaCpuMatch: (count, deckIds, difficulty) => {
+      clearCpuTimer();
+      activeTransport?.dispose();
+      activeTransport = null;
+      const diff = difficulty ?? get().cpuDifficulty;
+      const decks = get().decks;
+      const resolve = (id: string | undefined, fallbackIdx: number) =>
+        decks.find((d) => d.id === id) ?? decks[fallbackIdx % decks.length] ?? decks[0];
+      const format: GameFormat = count === 4 ? 'ffa4' : 'ffa3';
+      const tag = diff === 'casual' ? 'Hermit' : 'Archmage';
+      const players = Array.from({ length: count }, (_, idx) => {
+        const d = resolve(deckIds[idx], idx);
+        return {
+          id: `p${idx + 1}`,
+          name: idx === 0 ? get().playerName || 'Wandering Hermit' : `Rival ${tag} ${idx} (CPU)`,
+          deckCards: d.cards,
+        };
+      });
+      const cpuIds = players.slice(1).map((p) => p.id);
+      const canonical = createInitialGameState({
+        matchId: `cpu-${format}-${Date.now()}`,
+        format,
+        rules: get().matchRules,
+        skipSetup: true,
+        players,
+      });
+      hostCanonicalState = canonical;
+      set({
+        mode: 'cpu',
+        cpuDifficulty: diff,
+        cpuThinking: false,
+        cpuPlayerIds: cpuIds,
+        tutorialActive: false,
+        lastMatchDecks: { p1DeckId: resolve(deckIds[0], 0).id, p2DeckId: resolve(deckIds[1], 1).id },
+        rematchRequestedBy: null,
+        localViewerId: 'p1',
+        viewState: sanitizeStateForPlayer(canonical, 'p1'),
+        route: 'duel',
+        connectionStatus: 'idle',
+        connectionDetail: '',
+      });
+      scheduleCpuStepIfNeeded();
+    },
+
     hostOnlineRoom: (format: GameFormat = '1v1', isPublic = false) => {
       clearCpuTimer();
       activeTransport?.dispose();
@@ -1161,7 +1255,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const initialSeats =
         format === '2v2'
           ? makeInitial2v2Seats(get().playerName || 'Host Wizard', hostDeckCount)
-          : [];
+          : format === 'ffa3' || format === 'ffa4'
+            ? makeInitialFfaSeats(format === 'ffa4' ? 4 : 3, get().playerName || 'Host Wizard', hostDeckCount)
+            : [];
+      const hostSeatId = format === '2v2' ? 'a1' : isFfaFormat(format) ? 'p1' : 'host';
       const workerUrl = getConfiguredWorkerUrl();
 
       if (workerUrl) {
@@ -1192,7 +1289,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           roomCode,
           remoteGuestInfo: null,
           viewState: null,
-          localViewerId: format === '2v2' ? 'a1' : 'host',
+          localViewerId: hostSeatId,
           route: 'lobby',
         });
         ws.connect(
@@ -1429,7 +1526,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     toggleLobbySeatCpu: (seatId) => {
       const s = get();
-      if (s.mode !== 'online-host' || s.onlineFormat !== '2v2') return;
+      if (s.mode !== 'online-host' || s.onlineFormat === '1v1') return;
       if (activeWsTransport) {
         activeWsTransport.send({ type: 'TOGGLE_CPU_SEAT', seatId });
         return;
@@ -1460,7 +1557,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     requestLobbySeatSwap: (targetSeatId) => {
       const s = get();
-      if (s.mode === 'online-guest' && s.onlineFormat === '2v2') {
+      if (s.mode === 'online-guest' && s.onlineFormat !== '1v1') {
         if (activeWsTransport) {
           activeWsTransport.send({ type: 'REQUEST_SEAT_SWAP', targetSeatId });
         } else {

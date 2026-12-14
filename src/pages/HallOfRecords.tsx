@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  BarChart3,
   ChevronDown,
   ChevronUp,
   Eye,
@@ -11,8 +12,15 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
+import { CARD_BY_ID } from '../data/cardLoader';
 import { summarizeCustomRules } from '../engine/state';
-import { fetchMatchHistory, LeaderboardRow, MatchHistoryEntry } from '../net/cloudApi';
+import {
+  CardAnalyticsSummary,
+  fetchCardAnalytics,
+  fetchMatchHistory,
+  LeaderboardRow,
+  MatchHistoryEntry,
+} from '../net/cloudApi';
 import { fetchPublicRooms, PublicRoomSummary } from '../net/wsTransport';
 import { useGameStore } from '../store/gameStore';
 
@@ -32,10 +40,15 @@ export const HallOfRecords: React.FC = () => {
   const joinOnlineRoom = useGameStore((s) => s.joinOnlineRoom);
   const spectateOnlineRoom = useGameStore((s) => s.spectateOnlineRoom);
   const openMatchReplay = useGameStore((s) => s.openMatchReplay);
+  const setInspectedCardId = useGameStore((s) => s.setInspectedCardId);
 
+  const [activeTab, setActiveTab] = useState<'records' | 'analytics'>('records');
   const [matches, setMatches] = useState<MatchHistoryEntry[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([]);
   const [liveRooms, setLiveRooms] = useState<PublicRoomSummary[]>([]);
+  const [analytics, setAnalytics] = useState<CardAnalyticsSummary | null>(null);
+  const [cardSearch, setCardSearch] = useState('');
+  const [cardSort, setCardSort] = useState<'appearances' | 'winRate'>('appearances');
   const [loading, setLoading] = useState(true);
   const [loadingReplayId, setLoadingReplayId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -45,13 +58,15 @@ export const HallOfRecords: React.FC = () => {
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [historyData, roomsData] = await Promise.all([
+      const [historyData, roomsData, analyticsData] = await Promise.all([
         fetchMatchHistory(),
         fetchPublicRooms(),
+        fetchCardAnalytics(),
       ]);
       setMatches(historyData.matches);
       setLeaderboard(historyData.leaderboard);
       setLiveRooms(roomsData);
+      setAnalytics(analyticsData);
       setLastUpdatedAt(Date.now());
     } finally {
       if (!silent) setLoading(false);
@@ -140,6 +155,177 @@ export const HallOfRecords: React.FC = () => {
           )}
         </p>
 
+        <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={`ink-btn ${activeTab === 'records' ? 'ink-btn-primary' : 'ink-btn-ghost'}`}
+            onClick={() => setActiveTab('records')}
+            style={{ fontSize: '0.84rem' }}
+          >
+            <ScrollText size={14} /> Live Matches &amp; Records
+          </button>
+          <button
+            type="button"
+            className={`ink-btn ${activeTab === 'analytics' ? 'ink-btn-primary' : 'ink-btn-ghost'}`}
+            onClick={() => setActiveTab('analytics')}
+            style={{ fontSize: '0.84rem' }}
+          >
+            <BarChart3 size={14} /> Card Balance Analytics
+          </button>
+        </div>
+
+        {activeTab === 'analytics' ? (
+          <section className="parchment-panel" style={{ padding: '1rem 1.15rem' }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '0.6rem',
+                borderBottom: '1.5px solid var(--ink-black)',
+                paddingBottom: '0.55rem',
+                marginBottom: '0.85rem',
+              }}
+            >
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.15rem' }}>Card Balance &amp; Meta Analytics</h2>
+                <span className="marginalia" style={{ fontSize: '0.8rem' }}>
+                  Aggregated from completed online duels recorded in Cloudflare D1
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <input
+                  className="ink-input"
+                  style={{ fontSize: '0.82rem', padding: '0.28rem 0.55rem', width: 170 }}
+                  placeholder="Filter card name..."
+                  value={cardSearch}
+                  onChange={(e) => setCardSearch(e.target.value)}
+                />
+                <select
+                  className="ink-input"
+                  style={{ fontSize: '0.82rem', padding: '0.28rem 0.45rem' }}
+                  value={cardSort}
+                  onChange={(e) => setCardSort(e.target.value as 'appearances' | 'winRate')}
+                >
+                  <option value="appearances">Sort: Most Played</option>
+                  <option value="winRate">Sort: Highest Win Rate</option>
+                </select>
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                gap: '0.6rem',
+                marginBottom: '1rem',
+              }}
+            >
+              <div style={{ padding: '0.6rem 0.75rem', border: '1px solid var(--ink-hairline)', borderRadius: 4, background: 'rgba(255,255,255,0.5)' }}>
+                <div className="marginalia" style={{ fontSize: '0.74rem' }}>RECORDED MATCHES</div>
+                <strong style={{ fontSize: '1.35rem', fontFamily: 'var(--font-display)' }}>
+                  {analytics?.totalMatches ?? 0}
+                </strong>
+              </div>
+              <div style={{ padding: '0.6rem 0.75rem', border: '1px solid var(--ink-hairline)', borderRadius: 4, background: 'rgba(255,255,255,0.5)' }}>
+                <div className="marginalia" style={{ fontSize: '0.74rem' }}>AVG GAME LENGTH</div>
+                <strong style={{ fontSize: '1.35rem', fontFamily: 'var(--font-display)' }}>
+                  {analytics?.avgTurns ?? 0} turns
+                </strong>
+              </div>
+              <div style={{ padding: '0.6rem 0.75rem', border: '1px solid var(--ink-hairline)', borderRadius: 4, background: 'rgba(255,255,255,0.5)' }}>
+                <div className="marginalia" style={{ fontSize: '0.74rem' }}>TRACKED CARDS</div>
+                <strong style={{ fontSize: '1.35rem', fontFamily: 'var(--font-display)' }}>
+                  {analytics?.cardStats.length ?? 0}
+                </strong>
+              </div>
+            </div>
+
+            {!analytics || analytics.cardStats.length === 0 ? (
+              <div style={{ fontSize: '0.88rem', color: 'var(--ink-faded)' }}>
+                No deck card statistics recorded yet. Newly finished online matches will populate
+                per-card win rates and play counts automatically!
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 460, overflowY: 'auto' }}>
+                {[...analytics.cardStats]
+                  .filter((row) => {
+                    const q = cardSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    const name = (CARD_BY_ID[row.cardId]?.name ?? row.cardId).toLowerCase();
+                    return name.includes(q);
+                  })
+                  .sort((a, b) =>
+                    cardSort === 'winRate'
+                      ? b.winRate - a.winRate || b.appearances - a.appearances
+                      : b.appearances - a.appearances || b.winRate - a.winRate
+                  )
+                  .map((row) => {
+                    const card = CARD_BY_ID[row.cardId];
+                    const name = card?.name ?? row.cardId;
+                    return (
+                      <button
+                        key={row.cardId}
+                        type="button"
+                        onClick={() => card && setInspectedCardId(card.id)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.75rem',
+                          padding: '0.45rem 0.65rem',
+                          border: '1px solid rgba(25,21,17,0.2)',
+                          borderRadius: 4,
+                          background: 'rgba(255,255,255,0.55)',
+                          cursor: card ? 'pointer' : 'default',
+                          textAlign: 'left',
+                          color: 'var(--ink-black)',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <strong style={{ fontSize: '0.9rem' }}>{name}</strong>
+                          {card && (
+                            <span className="marginalia" style={{ marginLeft: 8, fontSize: '0.76rem' }}>
+                              Lv.{card.level} {card.type}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, fontSize: '0.8rem' }}>
+                          <span className="marginalia">
+                            {row.wins}W / {row.appearances} decks
+                          </span>
+                          <span
+                            style={{
+                              fontFamily: 'var(--font-display)',
+                              fontWeight: 700,
+                              padding: '1px 7px',
+                              borderRadius: 3,
+                              background:
+                                row.winRate >= 60
+                                  ? 'rgba(35, 88, 52, 0.16)'
+                                  : row.winRate <= 40
+                                    ? 'rgba(139, 30, 30, 0.12)'
+                                    : 'rgba(25, 21, 17, 0.08)',
+                              color:
+                                row.winRate >= 60
+                                  ? 'var(--herb-green)'
+                                  : row.winRate <= 40
+                                    ? 'var(--wax-crimson)'
+                                    : 'var(--ink-black)',
+                            }}
+                          >
+                            {row.winRate}% WR
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+          </section>
+        ) : (
+        <>
         {/* Live-Updating Active Public Rooms & Ongoing Matches */}
         <section
           className="parchment-panel"
@@ -568,6 +754,8 @@ export const HallOfRecords: React.FC = () => {
             )}
           </section>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

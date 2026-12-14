@@ -29,6 +29,7 @@ import {
   GameFormat,
   GamePhase,
   GameState,
+  isFfaFormat,
   LogEntry,
   MatchRules,
   normalizeMatchRules,
@@ -196,8 +197,10 @@ export function createInitialGameState(opts: CreateMatchOptions): GameState {
 
 function checkWinConditions(state: GameState): void {
   if (state.phase === 'GAME_OVER' || state.phase === 'PACT_VOTE') return;
-  const zeroPlayers = state.turnOrder.filter((pid) => state.players[pid].fortitude <= 0);
-  if (zeroPlayers.length === 0) return;
+  const newlyDefeated = state.turnOrder.filter(
+    (pid) => !state.players[pid].eliminated && state.players[pid].fortitude <= 0
+  );
+  if (newlyDefeated.length === 0) return;
 
   if (state.format === '2v2' && state.teams) {
     const teamAFell = state.teams.teamA.memberIds.some((pid) => state.players[pid].fortitude <= 0);
@@ -210,7 +213,7 @@ function checkWinConditions(state: GameState): void {
     }
     if (teamAFell || teamBFell) {
       const winningTeam: TeamId = teamAFell ? 'teamB' : 'teamA';
-      const victim = state.players[zeroPlayers[0]];
+      const victim = state.players[newlyDefeated[0]];
       state.winnerId = winningTeam;
       state.winReason = `${victim.name} reached 0 Fortitude. ${state.teams[winningTeam].name} wins the Hexagram Duel!`;
       state.phase = 'GAME_OVER';
@@ -220,23 +223,33 @@ function checkWinConditions(state: GameState): void {
     return;
   }
 
-  if (zeroPlayers.length === state.turnOrder.length) {
+  for (const pid of newlyDefeated) {
+    state.players[pid].eliminated = true;
+    state.pendingEffects = state.pendingEffects.filter((e) => e.playerId !== pid);
+    if (isFfaFormat(state.format)) {
+      addLog(state, `💀 ${state.players[pid].name} reached 0 Fortitude and is eliminated!`, 'system');
+    }
+  }
+
+  const survivors = state.turnOrder.filter((pid) => !state.players[pid].eliminated);
+  if (survivors.length === 0) {
     state.phase = 'PACT_VOTE';
     for (const pid of state.turnOrder) {
       state.players[pid].pactVote = null;
     }
     addLog(
       state,
-      'All duelists fell to 0 Fortitude simultaneously! Unanimously agree on a winner or all lose.',
+      'All remaining duelists fell to 0 Fortitude simultaneously! Unanimously agree on a winner or all lose.',
       'system'
     );
     return;
   }
 
-  const survivors = state.turnOrder.filter((pid) => state.players[pid].fortitude > 0);
   if (survivors.length === 1) {
     state.winnerId = survivors[0];
-    state.winReason = `${state.players[zeroPlayers[0]].name} reached 0 Fortitude.`;
+    state.winReason = isFfaFormat(state.format)
+      ? `${state.players[survivors[0]].name} is the last wizard standing!`
+      : `${state.players[newlyDefeated[0]].name} reached 0 Fortitude.`;
     state.phase = 'GAME_OVER';
     addLog(state, `${state.players[survivors[0]].name} wins the Ritual Duel!`, 'system');
   }
@@ -1700,11 +1713,15 @@ function runEndPhase(state: GameState, activeId: PlayerId): void {
     }
   }
 
-  // Pass turn to next player
-  state.activePlayerIndex = (state.activePlayerIndex + 1) % state.turnOrder.length;
-  if (state.activePlayerIndex === 0) {
-    state.turnNumber += 1;
-  }
+  // Pass turn to next non-eliminated player
+  let attempts = 0;
+  do {
+    state.activePlayerIndex = (state.activePlayerIndex + 1) % state.turnOrder.length;
+    if (state.activePlayerIndex === 0) {
+      state.turnNumber += 1;
+    }
+    attempts++;
+  } while (state.players[getActivePlayerId(state)]?.eliminated && attempts < state.turnOrder.length);
   const nextId = getActivePlayerId(state);
   const nextPlayer = state.players[nextId];
   nextPlayer.turnBudgets = {
@@ -1776,6 +1793,21 @@ export function applyGameAction(
 
   // Handle Forfeit anytime before GAME_OVER
   if (action.type === 'FORFEIT') {
+    if (isFfaFormat(state.format)) {
+      state.players[actorId].fortitude = 0;
+      addLog(state, `${state.players[actorId].name} conceded and left the Free-For-All.`, 'system');
+      checkWinConditions(state);
+      if (state.phase !== 'GAME_OVER' && getActivePlayerId(state) === actorId) {
+        let attempts = 0;
+        do {
+          state.activePlayerIndex = (state.activePlayerIndex + 1) % state.turnOrder.length;
+          if (state.activePlayerIndex === 0) state.turnNumber += 1;
+          attempts++;
+        } while (state.players[getActivePlayerId(state)]?.eliminated && attempts < state.turnOrder.length);
+        state.phase = 'DRAW';
+      }
+      return { state };
+    }
     const opp = getOpponentIds(state, actorId)[0];
     state.winnerId = opp ?? 'DRAW_ALL_LOSE';
     state.winReason = `${state.players[actorId].name} left the duel.`;

@@ -52,9 +52,9 @@ export function getTeamMemberIds(state: ReadableGameState, playerId: PlayerId): 
   return [playerId];
 }
 
-/** Returns all opposing players (excludes teammates in 2v2) */
+/** Returns all active (non-eliminated) opposing players (excludes teammates in 2v2) */
 export function getOpponentIds(state: ReadableGameState, playerId: PlayerId): PlayerId[] {
-  return state.turnOrder.filter((id) => !areAllies(state, playerId, id));
+  return state.turnOrder.filter((id) => !areAllies(state, playerId, id) && !state.players[id]?.eliminated);
 }
 
 /** Ritual level equals the total number of cards (face-up or face-down) in a player's Ritual Zones (or whole team's Hexagram if `state` is provided) */
@@ -584,10 +584,10 @@ export function computeSpiritAttackBreakdown(
   };
 }
 
-/** Whether Combat Phase can be entered (requires every player to have had at least 1 Draw phase unless Round 1 Combat Lock is disabled) */
+/** Whether Combat Phase can be entered (requires every surviving player to have had at least 1 Draw phase unless Round 1 Combat Lock is disabled) */
 export function isCombatUnlocked(state: ReadableGameState): boolean {
   if (state.rules && !state.rules.roundOneCombatLock) return true;
-  return state.turnOrder.every((pid) => state.players[pid].hasCompletedFirstDraw);
+  return state.turnOrder.every((pid) => state.players[pid].eliminated || state.players[pid].hasCompletedFirstDraw);
 }
 
 /** Returns all legal attack targets for the active player's Summoned Spirit */

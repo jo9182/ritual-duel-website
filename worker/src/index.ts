@@ -180,7 +180,7 @@ export default {
       const matches = (results ?? []).map((r) => ({
         id: r.id,
         roomCode: r.room_code,
-        format: r.format === '2v2' ? '2v2' : '1v1',
+        format: (r.format === '2v2' || r.format === 'ffa3' || r.format === 'ffa4' ? r.format : '1v1') as GameFormat,
         winnerLabel: r.winner_label,
         winReason: r.win_reason,
         players: JSON.parse(r.players_json || '[]') as {
@@ -213,6 +213,59 @@ export default {
         .slice(0, 15);
 
       return Response.json({ matches, leaderboard }, { headers: CORS_HEADERS });
+    }
+
+    // ---- CARD ANALYTICS & BALANCE DASHBOARD (D1) ----
+    if (url.pathname === '/api/analytics' && request.method === 'GET') {
+      const { results } = await env.DB.prepare(
+        `SELECT format, players_json, turn_count
+         FROM match_history
+         ORDER BY finished_at DESC
+         LIMIT 120`
+      ).all<{
+        format: string;
+        players_json: string;
+        turn_count: number;
+      }>();
+
+      const rows = results ?? [];
+      const totalMatches = rows.length;
+      const totalTurns = rows.reduce((s, r) => s + (r.turn_count || 0), 0);
+      const avgTurns = totalMatches > 0 ? Number((totalTurns / totalMatches).toFixed(1)) : 0;
+      const formatCounts: Record<string, number> = {};
+      const cardMap = new Map<string, { cardId: string; appearances: number; wins: number }>();
+
+      for (const r of rows) {
+        const fmt = r.format || '1v1';
+        formatCounts[fmt] = (formatCounts[fmt] ?? 0) + 1;
+        let players: { isWinner?: boolean; deckCardIds?: string[] }[] = [];
+        try {
+          players = JSON.parse(r.players_json || '[]');
+        } catch {
+          players = [];
+        }
+        for (const p of players) {
+          if (!Array.isArray(p.deckCardIds)) continue;
+          for (const cid of p.deckCardIds) {
+            const entry = cardMap.get(cid) ?? { cardId: cid, appearances: 0, wins: 0 };
+            entry.appearances += 1;
+            if (p.isWinner) entry.wins += 1;
+            cardMap.set(cid, entry);
+          }
+        }
+      }
+
+      const cardStats = Array.from(cardMap.values())
+        .map((c) => ({
+          ...c,
+          winRate: c.appearances > 0 ? Math.round((c.wins / c.appearances) * 100) : 0,
+        }))
+        .sort((a, b) => b.appearances - a.appearances || b.winRate - a.winRate);
+
+      return Response.json(
+        { totalMatches, avgTurns, formatCounts, cardStats },
+        { headers: CORS_HEADERS }
+      );
     }
 
     // ---- LIVE OFFICIAL CARD LIST (GOOGLE SHEET -> D1 SYNC) ----
@@ -621,7 +674,9 @@ export default {
     if (url.pathname === '/lobby/rooms' && request.method === 'GET') {
       const fmtParam = url.searchParams.get('format');
       const formatFilter: GameFormat | undefined =
-        fmtParam === '1v1' || fmtParam === '2v2' ? fmtParam : undefined;
+        fmtParam === '1v1' || fmtParam === '2v2' || fmtParam === 'ffa3' || fmtParam === 'ffa4'
+          ? fmtParam
+          : undefined;
       const dir = env.LOBBY_DIRECTORY.getByName('global');
       const rooms = await dir.listRooms(formatFilter);
       return Response.json({ rooms }, { headers: CORS_HEADERS });
@@ -631,7 +686,9 @@ export default {
       let format: GameFormat = '1v1';
       try {
         const body = (await request.json()) as { format?: string };
-        if (body.format === '2v2') format = '2v2';
+        if (body.format === '2v2' || body.format === 'ffa3' || body.format === 'ffa4') {
+          format = body.format;
+        }
       } catch {
         // default 1v1
       }

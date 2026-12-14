@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { ArrowLeft, Bot, Check, Clock, Copy, Eye, Globe, Link2, Lock, Play, RefreshCw, Users } from 'lucide-react';
 import { CpuDifficulty } from '../engine/cpuAi';
+import { formatLabel, isFfaFormat } from '../engine/state';
 import { buildInviteUrl, LobbySeatInfo } from '../net/protocol';
 import { useGameStore } from '../store/gameStore';
 import { MatchRulesPanel } from '../components/lobby/MatchRulesPanel';
@@ -44,7 +45,9 @@ export const OnlineLobby: React.FC = () => {
 
   const inviteUrl = roomCode ? buildInviteUrl(roomCode) : '';
   const is2v2 = onlineFormat === '2v2';
-  const all2v2SeatsFilled = is2v2 && lobbySeats.length === 4 && lobbySeats.every((s) => s.kind !== 'empty');
+  const isFfa = isFfaFormat(onlineFormat);
+  const allMultiSeatsFilled =
+    (is2v2 || isFfa) && lobbySeats.length >= 3 && lobbySeats.every((s) => s.kind !== 'empty');
 
   useEffect(() => {
     if (!inviteUrl) return;
@@ -174,10 +177,14 @@ export const OnlineLobby: React.FC = () => {
             : mode === 'online-host'
               ? is2v2
                 ? '⬡ 2v2 Hexagram Circle (Host)'
-                : 'Summoning Circle (Host)'
+                : isFfa
+                  ? `${formatLabel(onlineFormat)} Circle (Host)`
+                  : 'Summoning Circle (Host)'
               : is2v2
                 ? '⬡ Joining 2v2 Hexagram Circle'
-                : 'Joining Circle (Guest)'}
+                : isFfa
+                  ? `Joining ${formatLabel(onlineFormat)} Circle`
+                  : 'Joining Circle (Guest)'}
         </h1>
 
         <div
@@ -322,6 +329,31 @@ export const OnlineLobby: React.FC = () => {
               </div>
             </div>
           </div>
+        ) : isFfa ? (
+          <div style={{ marginTop: '1.2rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            {mode === 'online-host' && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span className="marginalia">
+                  Invite friends with the room code, or fill any open seat with a CPU! Last wizard standing wins.
+                </span>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.84rem' }}>
+                  <span style={{ fontFamily: 'var(--font-display)' }}>CPU Style:</span>
+                  <select
+                    className="ink-input"
+                    style={{ fontSize: '0.84rem', padding: '2px 6px' }}
+                    value={cpuDifficulty}
+                    onChange={(e) => setCpuDifficulty(e.target.value as CpuDifficulty)}
+                  >
+                    <option value="casual">Tipsy Hermit (Casual)</option>
+                    <option value="tactical">Woods Archmage (Tactical)</option>
+                  </select>
+                </label>
+              </div>
+            )}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+              {lobbySeats.map(render2v2SeatCard)}
+            </div>
+          </div>
         ) : is2v2 ? (
           <div style={{ marginTop: '1.2rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
             {mode === 'online-host' && (
@@ -436,11 +468,16 @@ export const OnlineLobby: React.FC = () => {
           <div style={{ marginTop: '1.4rem', display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
             <button
               className="ink-btn ink-btn-crimson"
-              disabled={is2v2 ? !all2v2SeatsFilled : !remoteGuestInfo}
+              disabled={is2v2 || isFfa ? !allMultiSeatsFilled : !remoteGuestInfo}
               onClick={startHostedMatch}
               style={{ fontSize: '1.08rem', padding: '0.65rem 1.4rem' }}
             >
-              <Play size={17} /> {is2v2 ? 'Begin 2v2 Hexagram Duel' : 'Begin Ritual Duel'}
+              <Play size={17} />{' '}
+              {is2v2
+                ? 'Begin 2v2 Hexagram Duel'
+                : isFfa
+                  ? `Begin ${formatLabel(onlineFormat)} Duel`
+                  : 'Begin Ritual Duel'}
             </button>
           </div>
         )}

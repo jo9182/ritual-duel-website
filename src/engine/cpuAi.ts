@@ -39,7 +39,7 @@ export function chooseNextCpuAction(
 ): GameAction | null {
   const cpuId = view.viewerId;
   const cpu = view.players[cpuId];
-  if (!cpu) return null;
+  if (!cpu || cpu.eliminated) return null;
 
   if (view.phase === 'GAME_OVER') return null;
 

@@ -47,6 +47,7 @@ export function sanitizeStateForPlayer(state: GameState, viewerId: PlayerId): Pl
       id: p.id,
       name: p.name,
       teamId: p.teamId,
+      eliminated: Boolean(p.eliminated),
       fortitude: p.fortitude,
       deckCount: p.deck.length,
       deck: isSelf ? p.deck.map((c) => ({ ...c, counters: { ...c.counters } })) : [],

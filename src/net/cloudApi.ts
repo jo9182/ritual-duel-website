@@ -1,5 +1,5 @@
 import { CardDefinition, DeckList } from '../types/card';
-import { PlayerViewState } from '../engine/state';
+import { GameFormat, PlayerViewState } from '../engine/state';
 import { getConfiguredWorkerUrl } from './wsTransport';
 
 export interface SharedDeckSummary {
@@ -38,7 +38,7 @@ export interface MatchHistoryPlayer {
 export interface MatchHistoryEntry {
   id: string;
   roomCode: string;
-  format: '1v1' | '2v2';
+  format: GameFormat;
   winnerLabel: string;
   winReason: string;
   players: MatchHistoryPlayer[];
@@ -205,4 +205,26 @@ export async function fetchMatchReplay(matchId: string): Promise<PlayerViewState
   }
   const data = (await res.json()) as { frames?: PlayerViewState[] };
   return Array.isArray(data.frames) ? data.frames : [];
+}
+
+export interface CardAnalyticsRow {
+  cardId: string;
+  appearances: number;
+  wins: number;
+  winRate: number;
+}
+
+export interface CardAnalyticsSummary {
+  totalMatches: number;
+  avgTurns: number;
+  formatCounts: Record<string, number>;
+  cardStats: CardAnalyticsRow[];
+}
+
+export async function fetchCardAnalytics(): Promise<CardAnalyticsSummary> {
+  const base = getConfiguredWorkerUrl();
+  if (!base) return { totalMatches: 0, avgTurns: 0, formatCounts: {}, cardStats: [] };
+  const res = await fetch(`${base}/api/analytics`);
+  if (!res.ok) return { totalMatches: 0, avgTurns: 0, formatCounts: {}, cardStats: [] };
+  return (await res.json()) as CardAnalyticsSummary;
 }

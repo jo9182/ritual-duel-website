@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BookOpen, Bot, Eye, Globe, GraduationCap, Hammer, Layers, RefreshCw, Settings, SlidersHorizontal, Swords, Trophy, Users, Zap } from 'lucide-react';
 import { MARGIN_NOTES } from '../data/marginNotes';
 import { CpuDifficulty } from '../engine/cpuAi';
-import { summarizeCustomRules } from '../engine/state';
+import { formatLabel, GameFormat, summarizeCustomRules } from '../engine/state';
 import { useGameStore } from '../store/gameStore';
 import { WizardEyeDoodle, WizardMushroomDoodle } from '../components/ink/InkFilters';
 import { MatchRulesPanel } from '../components/lobby/MatchRulesPanel';
@@ -26,6 +26,8 @@ export const LandingGrimoire: React.FC = () => {
     startTutorialMatch,
     start2v2LocalMatch,
     start2v2CpuMatch,
+    startFfaLocalMatch,
+    startFfaCpuMatch,
     cpuDifficulty,
     setCpuDifficulty,
     matchRules,
@@ -39,8 +41,8 @@ export const LandingGrimoire: React.FC = () => {
   const [joinCode, setJoinCode] = useState('');
   const [p2DeckId, setP2DeckId] = useState(decks[1]?.id ?? decks[0]?.id ?? '');
   const [allyDeckId, setAllyDeckId] = useState(decks[0]?.id ?? '');
-  const [localFormat, setLocalFormat] = useState<'1v1' | '2v2'>('1v1');
-  const [onlineHostFormat, setOnlineHostFormat] = useState<'1v1' | '2v2'>('1v1');
+  const [localFormat, setLocalFormat] = useState<GameFormat>('1v1');
+  const [onlineHostFormat, setOnlineHostFormat] = useState<GameFormat>('1v1');
   const [showPublicBrowser, setShowPublicBrowser] = useState(false);
   const [showMatchRules, setShowMatchRules] = useState(false);
   const [noteIdx, setNoteIdx] = useState(() => Math.floor(Math.random() * MARGIN_NOTES.length));
@@ -186,43 +188,38 @@ export const LandingGrimoire: React.FC = () => {
                 <Users size={18} color="var(--wax-crimson)" />
                 <h2 style={{ fontSize: '1.22rem' }}>Online Duel</h2>
               </div>
-              <div style={{ display: 'inline-flex', border: '1.5px solid var(--ink-black)', borderRadius: 4, overflow: 'hidden' }}>
-                <button
-                  type="button"
-                  onClick={() => setOnlineHostFormat('1v1')}
-                  style={{
-                    padding: '2px 8px',
-                    fontSize: '0.76rem',
-                    fontFamily: 'var(--font-display)',
-                    border: 'none',
-                    cursor: 'pointer',
-                    background: onlineHostFormat === '1v1' ? 'var(--ink-black)' : 'transparent',
-                    color: onlineHostFormat === '1v1' ? 'var(--paper-cream)' : 'var(--ink-black)',
-                  }}
-                >
-                  1v1
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOnlineHostFormat('2v2')}
-                  style={{
-                    padding: '2px 8px',
-                    fontSize: '0.76rem',
-                    fontFamily: 'var(--font-display)',
-                    border: 'none',
-                    cursor: 'pointer',
-                    background: onlineHostFormat === '2v2' ? 'var(--wax-crimson)' : 'transparent',
-                    color: onlineHostFormat === '2v2' ? 'var(--paper-cream)' : 'var(--ink-black)',
-                  }}
-                >
-                  ⬡ 2v2 / Co-op
-                </button>
+              <div style={{ display: 'inline-flex', border: '1.5px solid var(--ink-black)', borderRadius: 4, overflow: 'hidden', flexWrap: 'wrap' }}>
+                {(['1v1', '2v2', 'ffa3', 'ffa4'] as GameFormat[]).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => setOnlineHostFormat(fmt)}
+                    style={{
+                      padding: '2px 7px',
+                      fontSize: '0.72rem',
+                      fontFamily: 'var(--font-display)',
+                      border: 'none',
+                      cursor: 'pointer',
+                      background:
+                        onlineHostFormat === fmt
+                          ? fmt === '1v1'
+                            ? 'var(--ink-black)'
+                            : 'var(--wax-crimson)'
+                          : 'transparent',
+                      color: onlineHostFormat === fmt ? 'var(--paper-cream)' : 'var(--ink-black)',
+                    }}
+                  >
+                    {fmt === '1v1' ? '1v1' : fmt === '2v2' ? '⬡ 2v2' : fmt === 'ffa3' ? '1v1v1' : '1v1v1v1'}
+                  </button>
+                ))}
               </div>
             </div>
             <p style={{ margin: 0, fontSize: '0.92rem', color: 'var(--ink-sepia)' }}>
               {onlineHostFormat === '2v2'
-                ? 'Host a 2–4 player Shared Hexagram room (fill open seats with CPUs for Co-op, with private Team Chat).'
-                : 'Connect two devices directly with a room code or QR link.'}
+                ? 'Host a 2-4 player Shared Hexagram room (fill open seats with CPUs for Co-op, with private Team Chat).'
+                : onlineHostFormat === 'ffa3' || onlineHostFormat === 'ffa4'
+                  ? `Host a ${onlineHostFormat === 'ffa4' ? '4' : '3'}-player Free-For-All room (last wizard standing; open seats can be filled with CPUs).`
+                  : 'Connect two devices directly with a room code or QR link.'}
             </p>
             <div style={{ display: 'flex', gap: '0.45rem' }}>
               <button
@@ -230,7 +227,7 @@ export const LandingGrimoire: React.FC = () => {
                 style={{ flex: 1 }}
                 onClick={() => hostOnlineRoom(onlineHostFormat, false)}
               >
-                {onlineHostFormat === '2v2' ? 'Host 2v2 Room' : 'Host Room'}
+                {onlineHostFormat === '1v1' ? 'Host Room' : `Host ${formatLabel(onlineHostFormat)}`}
               </button>
               <button
                 className="ink-btn ink-btn-primary"
@@ -339,7 +336,7 @@ export const LandingGrimoire: React.FC = () => {
                             </span>
                           )}
                           <span className="marginalia">
-                            ({r.format === '2v2' ? '⬡ 2v2' : '1v1'} · {r.filledSeats}/{r.maxSeats} · {r.roomCode})
+                            ({formatLabel(r.format)} · {r.filledSeats}/{r.maxSeats} · {r.roomCode})
                           </span>
                           {summarizeCustomRules(r.rules).length > 0 && (
                             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 3 }}>
@@ -404,43 +401,41 @@ export const LandingGrimoire: React.FC = () => {
                 <Swords size={18} color="var(--el-wood)" />
                 <h2 style={{ fontSize: '1.22rem' }}>Solo &amp; Local</h2>
               </div>
-              <div style={{ display: 'inline-flex', border: '1.5px solid var(--ink-black)', borderRadius: 4, overflow: 'hidden' }}>
-                <button
-                  type="button"
-                  onClick={() => setLocalFormat('1v1')}
-                  style={{
-                    padding: '2px 8px',
-                    fontSize: '0.76rem',
-                    fontFamily: 'var(--font-display)',
-                    border: 'none',
-                    cursor: 'pointer',
-                    background: localFormat === '1v1' ? 'var(--ink-black)' : 'transparent',
-                    color: localFormat === '1v1' ? 'var(--paper-cream)' : 'var(--ink-black)',
-                  }}
-                >
-                  1v1 Pentagram
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLocalFormat('2v2')}
-                  style={{
-                    padding: '2px 8px',
-                    fontSize: '0.76rem',
-                    fontFamily: 'var(--font-display)',
-                    border: 'none',
-                    cursor: 'pointer',
-                    background: localFormat === '2v2' ? 'var(--wax-crimson)' : 'transparent',
-                    color: localFormat === '2v2' ? 'var(--paper-cream)' : 'var(--ink-black)',
-                  }}
-                >
-                  ⬡ 2v2 Hexagram
-                </button>
+              <div style={{ display: 'inline-flex', border: '1.5px solid var(--ink-black)', borderRadius: 4, overflow: 'hidden', flexWrap: 'wrap' }}>
+                {(['1v1', '2v2', 'ffa3', 'ffa4'] as GameFormat[]).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => setLocalFormat(fmt)}
+                    style={{
+                      padding: '2px 7px',
+                      fontSize: '0.72rem',
+                      fontFamily: 'var(--font-display)',
+                      border: 'none',
+                      cursor: 'pointer',
+                      background:
+                        localFormat === fmt
+                          ? fmt === '1v1'
+                            ? 'var(--ink-black)'
+                            : 'var(--wax-crimson)'
+                          : 'transparent',
+                      color: localFormat === fmt ? 'var(--paper-cream)' : 'var(--ink-black)',
+                    }}
+                  >
+                    {fmt === '1v1' ? '1v1' : fmt === '2v2' ? '⬡ 2v2' : fmt === 'ffa3' ? '1v1v1' : '1v1v1v1'}
+                  </button>
+                ))}
               </div>
             </div>
 
             {localFormat === '2v2' && (
               <div className="marginalia" style={{ fontSize: '0.82rem', color: 'var(--ink-sepia)' }}>
                 Shared 6-point Hexagram (3 Ritual + 1 Summon per ally, 1 shared Land, alternating turns, Combat unlocks Round 2).
+              </div>
+            )}
+            {(localFormat === 'ffa3' || localFormat === 'ffa4') && (
+              <div className="marginalia" style={{ fontSize: '0.82rem', color: 'var(--ink-sepia)' }}>
+                {localFormat === 'ffa4' ? '4-Player' : '3-Player'} Free-For-All: own 5-point Pentagram each, last wizard standing!
               </div>
             )}
 
@@ -525,7 +520,7 @@ export const LandingGrimoire: React.FC = () => {
                   </button>
                 </div>
               </>
-            ) : (
+            ) : localFormat === '2v2' ? (
               <>
                 <button
                   className="ink-btn ink-btn-crimson"
@@ -554,6 +549,50 @@ export const LandingGrimoire: React.FC = () => {
                     }
                   >
                     4P Sandbox
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  className="ink-btn ink-btn-crimson"
+                  onClick={() =>
+                    startFfaCpuMatch(
+                      localFormat === 'ffa4' ? 4 : 3,
+                      [selectedDeckId, p2DeckId, allyDeckId, p2DeckId],
+                      cpuDifficulty
+                    )
+                  }
+                >
+                  <Bot size={16} /> Play {localFormat === 'ffa4' ? '1v1v1v1' : '1v1v1'} FFA vs. CPUs
+                </button>
+
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    className="ink-btn"
+                    style={{ flex: 1, fontSize: '0.88rem' }}
+                    onClick={() =>
+                      startFfaLocalMatch(
+                        'hotseat',
+                        localFormat === 'ffa4' ? 4 : 3,
+                        [selectedDeckId, p2DeckId, allyDeckId, p2DeckId]
+                      )
+                    }
+                  >
+                    {localFormat === 'ffa4' ? '4P' : '3P'} Hotseat
+                  </button>
+                  <button
+                    className="ink-btn ink-btn-ghost"
+                    style={{ flex: 1, fontSize: '0.88rem' }}
+                    onClick={() =>
+                      startFfaLocalMatch(
+                        'solo',
+                        localFormat === 'ffa4' ? 4 : 3,
+                        [selectedDeckId, p2DeckId, allyDeckId, p2DeckId]
+                      )
+                    }
+                  >
+                    {localFormat === 'ffa4' ? '4P' : '3P'} Sandbox
                   </button>
                 </div>
               </>
