@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Cloud, CloudDownload, Copy, Download, Hammer, Plus, Printer, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, Cloud, CloudDownload, Copy, Download, Hammer, Plus, Printer, RefreshCw, RotateCcw, Shuffle, Trash2, Upload, X } from 'lucide-react';
 import {
   ALL_CARDS,
   CARD_BY_ID,
@@ -52,6 +52,9 @@ export const DeckBuilder: React.FC = () => {
   const [relaxedRules, setRelaxedRules] = useState(false);
   const [importCode, setImportCode] = useState('');
   const [showPrint, setShowPrint] = useState(false);
+  const [sampleDeck, setSampleDeck] = useState<string[]>([]);
+  const [sampleHand, setSampleHand] = useState<string[]>([]);
+  const [showSampleHand, setShowSampleHand] = useState(false);
   const [cloudSharing, setCloudSharing] = useState(false);
   const [lastCloudCode, setLastCloudCode] = useState<string | null>(null);
   const [showCommunity, setShowCommunity] = useState(false);
@@ -202,6 +205,25 @@ export const DeckBuilder: React.FC = () => {
     }
   };
 
+  const handleDrawSampleHand = () => {
+    const pool = expandDeckToCardIds(cardsMap);
+    if (pool.length === 0) return;
+    // Fisher-Yates shuffle
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    setSampleHand(pool.slice(0, 5));
+    setSampleDeck(pool.slice(5));
+    setShowSampleHand(true);
+  };
+
+  const handleDrawOneMore = () => {
+    if (sampleDeck.length === 0) return;
+    setSampleHand((prev) => [...prev, sampleDeck[0]]);
+    setSampleDeck((prev) => prev.slice(1));
+  };
+
   const deckEntries = Object.entries(cardsMap)
     .filter(([, q]) => q > 0)
     .map(([id, qty]) => ({ card: CARD_BY_ID[id], qty }))
@@ -238,6 +260,9 @@ export const DeckBuilder: React.FC = () => {
             <CardStyleToggle compact />
             <button className="ink-btn ink-btn-primary" onClick={() => openInForge(null)}>
               <Hammer size={15} /> Card Forge ({customCards.length} Custom)
+            </button>
+            <button className="ink-btn" onClick={handleDrawSampleHand} disabled={validation.totalCards === 0}>
+              <Shuffle size={15} /> Test Hand
             </button>
             <button className="ink-btn" onClick={() => setShowPrint(true)} disabled={validation.totalCards === 0}>
               <Printer size={15} /> Print-and-Play ({validation.totalCards})
@@ -455,8 +480,19 @@ export const DeckBuilder: React.FC = () => {
               </label>
             </div>
 
-            {/* Compact Deck Level Curve & Wu Xing Element Mix */}
+            {/* Compact Deck Stats: Type Ratio, Average Level, Level Curve & Wu Xing Element Mix */}
             {deckEntries.length > 0 && (() => {
+              const totalCount = deckEntries.reduce((sum, e) => sum + e.qty, 0);
+              const spiritCount = deckEntries.reduce((sum, e) => sum + (e.card.type === 'spirit' ? e.qty : 0), 0);
+              const magicCount = deckEntries.reduce((sum, e) => sum + (e.card.type === 'magic' ? e.qty : 0), 0);
+              const trapCount = deckEntries.reduce((sum, e) => sum + (e.card.type === 'trap' ? e.qty : 0), 0);
+              const landCount = deckEntries.reduce(
+                (sum, e) => sum + (e.card.keywords.some((k) => k.id === 'Land') ? e.qty : 0),
+                0
+              );
+              const avgLevel = totalCount > 0
+                ? (deckEntries.reduce((sum, e) => sum + e.card.level * e.qty, 0) / totalCount).toFixed(1)
+                : '0.0';
               const lvCounts = [1, 2, 3, 4, 5].map((lv) =>
                 deckEntries.reduce((sum, e) => sum + (e.card.level === lv ? e.qty : 0), 0)
               );
@@ -477,8 +513,19 @@ export const DeckBuilder: React.FC = () => {
                     gap: 8,
                   }}
                 >
-                  <div style={{ fontFamily: 'var(--font-display)', fontSize: '0.76rem', color: 'var(--ink-sepia)' }}>
-                    LEVEL CURVE &amp; WU XING MIX
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <div style={{ fontFamily: 'var(--font-display)', fontSize: '0.76rem', color: 'var(--ink-sepia)' }}>
+                      DECK STATS &amp; LEVEL CURVE
+                    </div>
+                    <span className="marginalia" style={{ fontSize: '0.74rem' }}>
+                      Avg Lv. {avgLevel}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: '0.74rem', fontWeight: 600 }}>
+                    <span>Spirits: {spiritCount}</span>
+                    <span>· Magic: {magicCount}</span>
+                    <span>· Traps: {trapCount}</span>
+                    {landCount > 0 && <span>· Lands: {landCount}</span>}
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, alignItems: 'end', height: 52 }}>
                     {lvCounts.map((cnt, i) => (
@@ -706,6 +753,98 @@ export const DeckBuilder: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {showSampleHand && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(25, 21, 17, 0.72)',
+            zIndex: 1150,
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: '1rem',
+          }}
+          onClick={() => setShowSampleHand(false)}
+        >
+          <div
+            className="parchment-sheet"
+            style={{
+              maxWidth: 960,
+              width: '100%',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              padding: '1.15rem 1.25rem',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 8,
+                borderBottom: '2px solid var(--ink-black)',
+                paddingBottom: 8,
+                marginBottom: 12,
+              }}
+            >
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.3rem' }}>
+                  Sample Hand Simulator: {deckName}
+                </h2>
+                <span className="marginalia" style={{ fontSize: '0.84rem' }}>
+                  {(() => {
+                    const defs = sampleHand.map((id) => CARD_BY_ID[id]).filter(Boolean);
+                    const sp = defs.filter((c) => c.type === 'spirit').length;
+                    const mg = defs.filter((c) => c.type === 'magic').length;
+                    const tr = defs.filter((c) => c.type === 'trap').length;
+                    const lv12 = defs.filter((c) => c.level <= 2).length;
+                    return `${defs.length} cards in hand (${sp} Spirits, ${mg} Magic, ${tr} Traps · ${lv12} Lv.1-2 plays) · ${sampleDeck.length} left in deck`;
+                  })()}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  className="ink-btn ink-btn-primary"
+                  onClick={handleDrawOneMore}
+                  disabled={sampleDeck.length === 0}
+                >
+                  <Plus size={14} /> Draw 1
+                </button>
+                <button className="ink-btn" onClick={handleDrawSampleHand}>
+                  <Shuffle size={14} /> Redraw 5
+                </button>
+                <button className="ink-btn ink-btn-ghost" onClick={() => setShowSampleHand(false)}>
+                  <X size={15} /> Close
+                </button>
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.75rem',
+                justifyContent: 'center',
+                padding: '0.4rem 0',
+              }}
+            >
+              {sampleHand.map((id, idx) => {
+                const def = CARD_BY_ID[id];
+                if (!def) return null;
+                return (
+                  <div key={`${id}-${idx}`} onClick={() => setInspectedCardId(def.id)}>
+                    <RitualCard card={def} scale="hand" onInspect={setInspectedCardId} />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {showPrint && (
         <PrintSheetModal
