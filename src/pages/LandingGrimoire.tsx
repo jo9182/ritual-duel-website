@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Bot, Eye, Globe, Hammer, Layers, RefreshCw, Settings, Swords, Trophy, Users, Zap } from 'lucide-react';
+import { BookOpen, Bot, Eye, Globe, Hammer, Layers, RefreshCw, Settings, SlidersHorizontal, Swords, Trophy, Users, Zap } from 'lucide-react';
 import { MARGIN_NOTES } from '../data/marginNotes';
 import { CpuDifficulty } from '../engine/cpuAi';
+import { summarizeCustomRules } from '../engine/state';
 import { useGameStore } from '../store/gameStore';
 import { WizardEyeDoodle, WizardMushroomDoodle } from '../components/ink/InkFilters';
+import { MatchRulesPanel } from '../components/lobby/MatchRulesPanel';
 
 export const LandingGrimoire: React.FC = () => {
   const {
@@ -25,6 +27,9 @@ export const LandingGrimoire: React.FC = () => {
     start2v2CpuMatch,
     cpuDifficulty,
     setCpuDifficulty,
+    matchRules,
+    setMatchRules,
+    resetMatchRules,
     setRoute,
     settings,
     setSettingsOpen,
@@ -36,7 +41,9 @@ export const LandingGrimoire: React.FC = () => {
   const [localFormat, setLocalFormat] = useState<'1v1' | '2v2'>('1v1');
   const [onlineHostFormat, setOnlineHostFormat] = useState<'1v1' | '2v2'>('1v1');
   const [showPublicBrowser, setShowPublicBrowser] = useState(false);
+  const [showMatchRules, setShowMatchRules] = useState(false);
   const [noteIdx, setNoteIdx] = useState(() => Math.floor(Math.random() * MARGIN_NOTES.length));
+  const activeCustomRuleTags = summarizeCustomRules(matchRules);
 
   useEffect(() => {
     if (showPublicBrowser) {
@@ -330,6 +337,26 @@ export const LandingGrimoire: React.FC = () => {
                           <span className="marginalia">
                             ({r.format === '2v2' ? '⬡ 2v2' : '1v1'} · {r.filledSeats}/{r.maxSeats} · {r.roomCode})
                           </span>
+                          {summarizeCustomRules(r.rules).length > 0 && (
+                            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 3 }}>
+                              {summarizeCustomRules(r.rules).map((tag) => (
+                                <span
+                                  key={tag}
+                                  style={{
+                                    fontFamily: 'var(--font-display)',
+                                    fontSize: '0.66rem',
+                                    padding: '1px 5px',
+                                    borderRadius: 3,
+                                    border: '1px solid var(--ink-iron)',
+                                    background: 'rgba(139, 30, 30, 0.08)',
+                                    color: 'var(--wax-crimson)',
+                                  }}
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
                         {r.inMatch ? (
                           <button
@@ -528,6 +555,35 @@ export const LandingGrimoire: React.FC = () => {
               </>
             )}
           </div>
+        </div>
+
+        {/* Collapsible Match Rules Toggles (applies to Online Host, Quick Match, CPU, and Local) */}
+        <div style={{ marginTop: '0.85rem' }}>
+          <button
+            type="button"
+            className="ink-btn ink-btn-ghost"
+            style={{ width: '100%', justifyContent: 'space-between', fontSize: '0.84rem', padding: '0.42rem 0.75rem' }}
+            onClick={() => setShowMatchRules((v) => !v)}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <SlidersHorizontal size={14} color="var(--wax-crimson)" />
+              Match Rules: {activeCustomRuleTags.length === 0 ? 'Standard Ritual Duel' : activeCustomRuleTags.join(' · ')}
+            </span>
+            <span className="marginalia" style={{ fontSize: '0.78rem' }}>
+              {showMatchRules ? 'Hide' : 'Customize'}
+            </span>
+          </button>
+          {showMatchRules && (
+            <div style={{ marginTop: '0.5rem' }}>
+              <MatchRulesPanel
+                rules={matchRules}
+                editable
+                onChange={setMatchRules}
+                onReset={resetMatchRules}
+                compact
+              />
+            </div>
+          )}
         </div>
 
         {/* Clean Tool Links Row */}

@@ -27,6 +27,7 @@ export type ReadableGameState = Pick<
   GameState | PlayerViewState,
   'turnNumber' | 'phase' | 'turnOrder' | 'activePlayerIndex' | 'pendingCombat' | 'format' | 'teams'
 > & {
+  rules?: GameState['rules'];
   players: Record<PlayerId, PlayerState | SanitizedPlayerState>;
 };
 
@@ -293,6 +294,7 @@ export function hasHealingNow(
 }
 
 export function isFatigued(state: ReadableGameState, card: CardInstance): boolean {
+  if (state.rules && !state.rules.summoningFatigue) return false;
   return card.enteredFieldOnTurn !== null && card.enteredFieldOnTurn === state.turnNumber;
 }
 
@@ -582,8 +584,9 @@ export function computeSpiritAttackBreakdown(
   };
 }
 
-/** Whether Combat Phase can be entered (requires every player to have had at least 1 Draw phase) */
+/** Whether Combat Phase can be entered (requires every player to have had at least 1 Draw phase unless Round 1 Combat Lock is disabled) */
 export function isCombatUnlocked(state: ReadableGameState): boolean {
+  if (state.rules && !state.rules.roundOneCombatLock) return true;
   return state.turnOrder.every((pid) => state.players[pid].hasCompletedFirstDraw);
 }
 
@@ -681,6 +684,24 @@ export function getLegalAttackTargets(
   if (hasVendetta && revengeTargets.length > 0) {
     return revengeTargets;
   }
+
+  // Optional Direct Attack rule (either when opponent has an empty field or always)
+  const directMode = state.rules?.directAttack ?? 'off';
+  if (directMode !== 'off') {
+    for (const oppId of enemyIds) {
+      const opp = state.players[oppId];
+      if (!opp) continue;
+      const hasFieldCard = Boolean(opp.summonZone) || opp.ritualZones.some((s) => s !== null);
+      if (directMode === 'always' || !hasFieldCard) {
+        allTargets.push({
+          playerId: oppId,
+          zone: 'player',
+          instanceId: `direct-${oppId}`,
+        });
+      }
+    }
+  }
+
   return allTargets;
 }
 

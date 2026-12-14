@@ -4,7 +4,15 @@ import { PRESET_DECKS } from '../../src/data/presetDecks';
 import { chooseNextCpuAction, CpuDifficulty } from '../../src/engine/cpuAi';
 import { applyGameAction, createInitialGameState } from '../../src/engine/reducer';
 import { sanitizeStateForPlayer } from '../../src/engine/sanitize';
-import { GameFormat, GameState, PlayerId, TeamId } from '../../src/engine/state';
+import {
+  DEFAULT_MATCH_RULES,
+  GameFormat,
+  GameState,
+  MatchRules,
+  normalizeMatchRules,
+  PlayerId,
+  TeamId,
+} from '../../src/engine/state';
 import { ChatEntry, LobbySeatInfo, NetMessage } from '../../src/net/protocol';
 import { CardDefinition } from '../../src/types/card';
 import { LobbyDirectoryDO } from './lobbyDO';
@@ -32,6 +40,7 @@ interface PersistedRoom {
   isPublic: boolean;
   turnTimerSeconds: 0 | 60 | 90;
   turnDeadlineMs: number | null;
+  rules?: MatchRules;
   recordedMatchId: string | null;
   hostToken: string | null;
   cpuDifficulty: CpuDifficulty;
@@ -125,6 +134,7 @@ export class RitualRoomDO extends DurableObject<Env> {
         isPublic,
         turnTimerSeconds: isPublic ? 90 : 0,
         turnDeadlineMs: null,
+        rules: { ...DEFAULT_MATCH_RULES },
         recordedMatchId: null,
         hostToken: null,
         cpuDifficulty: 'tactical',
@@ -168,6 +178,7 @@ export class RitualRoomDO extends DurableObject<Env> {
       maxSeats,
       inMatch: this.room.gameState !== null,
       spectatorCount: this.getSpectatorCount(),
+      rules: normalizeMatchRules(this.room.rules),
       updatedAt: Date.now(),
     });
   }
@@ -293,6 +304,7 @@ export class RitualRoomDO extends DurableObject<Env> {
         seats: this.room.seats,
         isPublic: this.room.isPublic,
         turnTimerSeconds: this.room.turnTimerSeconds ?? 0,
+        rules: normalizeMatchRules(this.room.rules),
       });
     }
   }
@@ -648,6 +660,14 @@ export class RitualRoomDO extends DurableObject<Env> {
       return;
     }
 
+    if (msg.type === 'SET_MATCH_RULES' && att.role === 'host' && !room.gameState) {
+      room.rules = normalizeMatchRules(msg.rules);
+      this.persistRoom();
+      this.broadcastLobby();
+      await this.syncDirectory();
+      return;
+    }
+
     if (msg.type === 'SET_CPU_DIFFICULTY' && att.role === 'host') {
       room.cpuDifficulty = msg.difficulty;
       this.persistRoom();
@@ -692,6 +712,7 @@ export class RitualRoomDO extends DurableObject<Env> {
       room.gameState = createInitialGameState({
         matchId: `cf-${room.roomCode}-${Date.now()}`,
         format: room.format,
+        rules: normalizeMatchRules(room.rules),
         skipSetup: cpuIds.length > 0,
         players,
       });

@@ -4,6 +4,64 @@ export type PlayerId = string;
 export type GameFormat = '1v1' | '2v2';
 export type TeamId = 'teamA' | 'teamB';
 
+export type DamageBleedMode = 'all-faceup' | 'summon-only' | 'none';
+export type DirectAttackMode = 'off' | 'empty-board' | 'always';
+
+export interface MatchRules {
+  /** How excess combat damage bleeds onto the defending player's Fortitude */
+  damageBleed: DamageBleedMode;
+  /** Whether a Summoned Spirit can attack an opponent directly for full ATK */
+  directAttack: DirectAttackMode;
+  /** Starting player Fortitude (HP) */
+  startingFortitude: 15 | 20 | 30;
+  /** Whether newly summoned spirits have Summoning Fatigue */
+  summoningFatigue: boolean;
+  /** Whether Combat is locked on Round 1 */
+  roundOneCombatLock: boolean;
+}
+
+export const DEFAULT_MATCH_RULES: MatchRules = {
+  damageBleed: 'all-faceup',
+  directAttack: 'off',
+  startingFortitude: 20,
+  summoningFatigue: true,
+  roundOneCombatLock: true,
+};
+
+export function normalizeMatchRules(raw?: Partial<MatchRules> | null): MatchRules {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_MATCH_RULES };
+  const damageBleed: DamageBleedMode =
+    raw.damageBleed === 'summon-only' || raw.damageBleed === 'none'
+      ? raw.damageBleed
+      : 'all-faceup';
+  const directAttack: DirectAttackMode =
+    raw.directAttack === 'empty-board' || raw.directAttack === 'always'
+      ? raw.directAttack
+      : 'off';
+  const startingFortitude: 15 | 20 | 30 =
+    raw.startingFortitude === 15 || raw.startingFortitude === 30 ? raw.startingFortitude : 20;
+  return {
+    damageBleed,
+    directAttack,
+    startingFortitude,
+    summoningFatigue: raw.summoningFatigue !== false,
+    roundOneCombatLock: raw.roundOneCombatLock !== false,
+  };
+}
+
+export function summarizeCustomRules(rules?: MatchRules | null): string[] {
+  const r = normalizeMatchRules(rules);
+  const tags: string[] = [];
+  if (r.damageBleed === 'summon-only') tags.push('Bleed: Summon Only');
+  else if (r.damageBleed === 'none') tags.push('Bleed: Off');
+  if (r.directAttack === 'empty-board') tags.push('Direct: Empty Board');
+  else if (r.directAttack === 'always') tags.push('Direct: Always');
+  if (r.startingFortitude !== 20) tags.push(`${r.startingFortitude} HP`);
+  if (!r.summoningFatigue) tags.push('No Fatigue');
+  if (!r.roundOneCombatLock) tags.push('Turn 1 Combat');
+  return tags;
+}
+
 export interface TeamState {
   id: TeamId;
   name: string;
@@ -117,7 +175,7 @@ export interface SanitizedPlayerState {
 
 export interface CombatTargetRef {
   playerId: PlayerId;
-  zone: 'summon' | 'ritual' | 'land';
+  zone: 'summon' | 'ritual' | 'land' | 'player';
   slotIndex?: number;
   instanceId: string;
 }
@@ -207,6 +265,7 @@ export interface LogEntry {
 export interface GameState {
   matchId: string;
   format: GameFormat;
+  rules: MatchRules;
   teams?: Record<TeamId, TeamState>;
   seq: number;
   turnNumber: number;
@@ -228,6 +287,7 @@ export interface PlayerViewState {
   viewerId: PlayerId;
   matchId: string;
   format: GameFormat;
+  rules: MatchRules;
   teams?: Record<TeamId, TeamState>;
   seq: number;
   turnNumber: number;

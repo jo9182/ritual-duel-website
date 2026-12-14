@@ -103,6 +103,7 @@ export function sanitizeStateForPlayer(state: GameState, viewerId: PlayerId): Pl
     viewerId,
     matchId: state.matchId,
     format: state.format,
+    rules: { ...state.rules },
     teams: sanitizedTeams,
     seq: state.seq,
     turnNumber: state.turnNumber,

@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { GameFormat } from '../../src/engine/state';
+import { GameFormat, MatchRules, normalizeMatchRules } from '../../src/engine/state';
 
 export interface PublicRoomSummary {
   roomCode: string;
@@ -9,6 +9,7 @@ export interface PublicRoomSummary {
   maxSeats: number;
   inMatch: boolean;
   spectatorCount: number;
+  rules?: MatchRules;
   updatedAt: number;
 }
 
@@ -45,6 +46,11 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
       } catch {
         // column already exists
       }
+      try {
+        this.ctx.storage.sql.exec('ALTER TABLE public_rooms ADD COLUMN rules_json TEXT');
+      } catch {
+        // column already exists
+      }
     });
   }
 
@@ -61,8 +67,8 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
     }
     this.ctx.storage.sql.exec(
       `INSERT OR REPLACE INTO public_rooms
-       (room_code, format, host_name, filled_seats, max_seats, in_match, spectator_count, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (room_code, format, host_name, filled_seats, max_seats, in_match, spectator_count, rules_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       room.roomCode,
       room.format,
       room.hostName,
@@ -70,6 +76,7 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
       room.maxSeats,
       room.inMatch ? 1 : 0,
       room.spectatorCount ?? 0,
+      room.rules ? JSON.stringify(normalizeMatchRules(room.rules)) : null,
       room.updatedAt
     );
   }
@@ -88,12 +95,13 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
       max_seats: number;
       in_match: number;
       spectator_count: number;
+      rules_json: string | null;
       updated_at: number;
     };
     const rows = formatFilter
       ? this.ctx.storage.sql
           .exec<Row>(
-            `SELECT room_code, format, host_name, filled_seats, max_seats, in_match, spectator_count, updated_at
+            `SELECT room_code, format, host_name, filled_seats, max_seats, in_match, spectator_count, rules_json, updated_at
              FROM public_rooms
              WHERE format = ? AND (in_match = 1 OR filled_seats < max_seats)
              ORDER BY in_match ASC, updated_at DESC
@@ -103,7 +111,7 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
           .toArray()
       : this.ctx.storage.sql
           .exec<Row>(
-            `SELECT room_code, format, host_name, filled_seats, max_seats, in_match, spectator_count, updated_at
+            `SELECT room_code, format, host_name, filled_seats, max_seats, in_match, spectator_count, rules_json, updated_at
              FROM public_rooms
              WHERE (in_match = 1 OR filled_seats < max_seats)
              ORDER BY in_match ASC, updated_at DESC
@@ -119,6 +127,7 @@ export class LobbyDirectoryDO extends DurableObject<Record<string, unknown>> {
       maxSeats: r.max_seats,
       inMatch: r.in_match === 1,
       spectatorCount: r.spectator_count ?? 0,
+      rules: r.rules_json ? normalizeMatchRules(JSON.parse(r.rules_json) as Partial<MatchRules>) : undefined,
       updatedAt: r.updated_at,
     }));
   }

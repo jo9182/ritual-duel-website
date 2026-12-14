@@ -20,7 +20,7 @@ import {
   isCombatUnlocked,
 } from '../../engine/queries';
 import { getAttackPreview, getHandPlayOptions } from '../../engine/playability';
-import { CombatTargetRef, GamePhase, isHiddenCard, PlayerId, TeamId } from '../../engine/state';
+import { CombatTargetRef, GamePhase, isHiddenCard, PlayerId, summarizeCustomRules, TeamId } from '../../engine/state';
 import { useGameStore } from '../../store/gameStore';
 import { CardBack, RitualCard } from '../card/RitualCard';
 import { HexagramField } from './HexagramField';
@@ -615,6 +615,26 @@ export const DuelTable: React.FC = () => {
           <span className="marginalia">
             Turn {viewState.turnNumber} · {mode.startsWith('online') ? `Room ${roomCode}` : mode.toUpperCase()}
           </span>
+          {(() => {
+            const customRuleTags = summarizeCustomRules(viewState.rules);
+            if (customRuleTags.length === 0) return null;
+            return (
+              <span
+                title={`Custom Match Rules: ${customRuleTags.join(', ')}`}
+                style={{
+                  padding: '2px 7px',
+                  borderRadius: 4,
+                  border: '1px solid var(--wax-crimson)',
+                  background: 'rgba(139, 30, 30, 0.09)',
+                  color: 'var(--wax-crimson)',
+                  fontFamily: 'var(--font-display)',
+                  fontSize: '0.72rem',
+                }}
+              >
+                Rules: {customRuleTags.join(' · ')}
+              </span>
+            );
+          })()}
           {isSpectator && (
             <span
               style={{
@@ -1292,6 +1312,23 @@ export const DuelTable: React.FC = () => {
                     Strike {dissipationSelection.length} Target(s)
                   </button>
                 )}
+                {legalAttackTargets
+                  .filter((t) => t.zone === 'player')
+                  .map((directRef) => {
+                    const targetPlayer = viewState.players[directRef.playerId];
+                    return (
+                      <button
+                        key={directRef.instanceId}
+                        className="ink-btn ink-btn-crimson"
+                        onClick={() => {
+                          setDissipationSelection([]);
+                          dispatchGameAction({ type: 'DECLARE_ATTACK', targets: [directRef] });
+                        }}
+                      >
+                        <Swords size={15} /> Direct Attack {targetPlayer?.name ?? 'Opponent'}!
+                      </button>
+                    );
+                  })}
               </div>
 
               {selfSummonDef && selfSummonDef.keywords.length > 0 && (

@@ -12,7 +12,17 @@ import { PRESET_DECKS } from '../data/presetDecks';
 import { chooseNextCpuAction, CpuDifficulty } from '../engine/cpuAi';
 import { applyGameAction, createInitialGameState } from '../engine/reducer';
 import { sanitizeStateForPlayer } from '../engine/sanitize';
-import { GameAction, GameFormat, GameState, PlayerId, PlayerViewState, TeamId } from '../engine/state';
+import {
+  DEFAULT_MATCH_RULES,
+  GameAction,
+  GameFormat,
+  GameState,
+  MatchRules,
+  normalizeMatchRules,
+  PlayerId,
+  PlayerViewState,
+  TeamId,
+} from '../engine/state';
 import { ConnectionStatus, RitualPeerTransport } from '../net/peerTransport';
 import { ChatEntry, generateRoomCode, LobbySeatInfo, NetMessage } from '../net/protocol';
 import {
@@ -189,6 +199,7 @@ interface GameStoreState {
   spectatorCount: number;
   turnTimerSeconds: 0 | 60 | 90;
   turnDeadlineMs: number | null;
+  matchRules: MatchRules;
   publicRooms: PublicRoomSummary[];
   loadingPublicRooms: boolean;
   lobbySeats: LobbySeatInfo[];
@@ -226,6 +237,8 @@ interface GameStoreState {
   spectateOnlineRoom: (roomCode: string) => void;
   setRoomPublic: (isPublic: boolean) => void;
   setTurnTimer: (seconds: 0 | 60 | 90) => void;
+  setMatchRules: (patch: Partial<MatchRules>) => void;
+  resetMatchRules: () => void;
   refreshPublicRooms: (format?: GameFormat) => Promise<void>;
   quickMatchOnline: (format: GameFormat) => Promise<void>;
   toggleLobbySeatCpu: (seatId: PlayerId) => void;
@@ -338,6 +351,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           roomCode: s.roomCode,
           assignedSeatId: seat.seatId,
           seats,
+          rules: s.matchRules,
         });
       }
     }
@@ -425,6 +439,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         isSpectator: isSpec,
         roomIsPublic: Boolean(msg.isPublic),
         turnTimerSeconds: msg.turnTimerSeconds ?? get().turnTimerSeconds,
+        ...(msg.rules ? { matchRules: normalizeMatchRules(msg.rules) } : {}),
         remoteGuestInfo: guestSeat
           ? { name: guestSeat.name, deckCards: { _count: guestSeat.deckCount ?? 40 } }
           : null,
@@ -565,6 +580,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         onlineFormat: msg.format,
         lobbySeats: msg.seats,
         localViewerId: msg.assignedSeatId,
+        ...(msg.rules ? { matchRules: normalizeMatchRules(msg.rules) } : {}),
         connectionDetail: `Seated in ${msg.roomCode} (${msg.assignedSeatId.toUpperCase()}). Waiting for host to deal...`,
       });
       return;
@@ -830,6 +846,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     spectatorCount: 0,
     turnTimerSeconds: 0,
     turnDeadlineMs: null,
+    matchRules: { ...DEFAULT_MATCH_RULES },
     publicRooms: [],
     loadingPublicRooms: false,
     lobbySeats: [],
@@ -870,6 +887,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const canonical = createInitialGameState({
         matchId: `local-${Date.now()}`,
         format: '1v1',
+        rules: get().matchRules,
         // Sandbox (solo) skips setup cut/roll so you never get stuck waiting on an opponent!
         skipSetup: mode === 'solo',
         players: [
@@ -911,6 +929,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const canonical = createInitialGameState({
         matchId: `cpu-${Date.now()}`,
         format: '1v1',
+        rules: get().matchRules,
         players: [
           { id: 'p1', name: get().playerName || 'Wandering Hermit', deckCards: d1.cards },
           { id: 'cpu', name: cpuName, deckCards: d2.cards },
@@ -950,6 +969,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const canonical = createInitialGameState({
         matchId: `local-2v2-${Date.now()}`,
         format: '2v2',
+        rules: get().matchRules,
         skipSetup: mode === 'solo',
         players: [
           { id: 'a1', name: get().playerName || 'Team A · Wizard 1', teamId: 'teamA', deckCards: dA1.cards },
@@ -992,6 +1012,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const canonical = createInitialGameState({
         matchId: `cpu-2v2-${Date.now()}`,
         format: '2v2',
+        rules: get().matchRules,
         skipSetup: true,
         players: [
           { id: 'a1', name: get().playerName || 'Wandering Hermit', teamId: 'teamA', deckCards: dA1.cards },
@@ -1035,9 +1056,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const workerUrl = getConfiguredWorkerUrl();
 
       if (workerUrl) {
+        const initialHostRules = get().matchRules;
         const ws = new RitualWsTransport({
-          onStatusChange: (status, detail) =>
-            set({ connectionStatus: status, connectionDetail: detail ?? '' }),
+          onStatusChange: (status, detail) => {
+            set({ connectionStatus: status, connectionDetail: detail ?? '' });
+            if (status === 'connected') {
+              ws.send({ type: 'SET_MATCH_RULES', rules: get().matchRules });
+            }
+          },
           onMessage: handleCloudflareMessage,
         });
         activeWsTransport = ws;
@@ -1050,6 +1076,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           spectatorCount: 0,
           turnTimerSeconds: isPublic ? 90 : 0,
           turnDeadlineMs: null,
+          matchRules: initialHostRules,
           lobbySeats: initialSeats,
           chatMessages: [],
           cpuPlayerIds: [],
@@ -1249,6 +1276,23 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
     },
 
+    setMatchRules: (patch) => {
+      const next = normalizeMatchRules({ ...get().matchRules, ...patch });
+      set({ matchRules: next });
+      const s = get();
+      if (s.mode === 'online-host') {
+        if (activeWsTransport) {
+          activeWsTransport.send({ type: 'SET_MATCH_RULES', rules: next });
+        } else if (s.onlineFormat === '2v2') {
+          broadcastLobbySeats(s.lobbySeats);
+        }
+      }
+    },
+
+    resetMatchRules: () => {
+      get().setMatchRules({ ...DEFAULT_MATCH_RULES });
+    },
+
     refreshPublicRooms: async (format) => {
       set({ loadingPublicRooms: true });
       try {
@@ -1367,6 +1411,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         const canonical = createInitialGameState({
           matchId: `online-2v2-${s.roomCode}-${Date.now()}`,
           format: '2v2',
+          rules: s.matchRules,
           skipSetup: cpuIds.length > 0,
           players,
         });
@@ -1381,6 +1426,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
       const canonical = createInitialGameState({
         matchId: `online-${s.roomCode}-${Date.now()}`,
+        rules: s.matchRules,
         players: [
           { id: 'host', name: s.playerName || 'Host Wizard', deckCards: hostDeck.cards },
           { id: 'guest', name: s.remoteGuestInfo.name, deckCards: s.remoteGuestInfo.deckCards },

@@ -766,6 +766,11 @@ function chooseCombatPhaseAction(
 
   const scoreTarget = (ref: CombatTargetRef): number => {
     const opp = view.players[ref.playerId];
+    if (ref.zone === 'player') {
+      const directAtk = computeSpiritAttackBreakdown(view, cpuId, attacker, 'summon').finalAttack;
+      if (directAtk <= 0) return -5;
+      return directAtk * 2.5 + (directAtk >= opp.fortitude ? 60 : 8);
+    }
     const targetCard =
       ref.zone === 'summon'
         ? opp.summonZone

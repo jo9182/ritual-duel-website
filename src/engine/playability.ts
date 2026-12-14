@@ -151,6 +151,26 @@ export function getAttackPreview(
   const attacker = state.players[attackerId].summonZone;
   if (!attacker || isHiddenCard(attacker)) return null;
   const attackerDef = CARD_BY_ID[attacker.cardId];
+  if (ref.zone === 'player') {
+    const defPlayer = state.players[ref.playerId];
+    if (!defPlayer) return null;
+    const atk = computeSpiritAttackBreakdown(state, attackerId, attacker, 'summon').finalAttack;
+    return {
+      targetName: defPlayer.name,
+      kind: 'nonspirit',
+      attackerName: attackerDef.name,
+      atk,
+      targetFort: defPlayer.fortitude,
+      defenderAtk: 0,
+      defenderDies: false,
+      attackerDies: false,
+      overflowToOpponent: atk,
+      overflowToSelf: 0,
+      lethalToOpponent: atk >= defPlayer.fortitude,
+      lethalToSelf: false,
+      notes: [`Direct Attack: deals ${atk} damage straight to ${defPlayer.name}'s Fortitude.`],
+    };
+  }
   const target = resolveTargetCard(state, ref);
   if (!attackerDef || !target) return null;
 
@@ -223,6 +243,11 @@ export function getAttackPreview(
   const attackerFort = Math.max(0, attacker.currentFortitude);
   const poisonKills = poisonPre > 0 && poisonPre >= target.currentFortitude;
 
+  const bleedMode = state.rules?.damageBleed ?? 'all-faceup';
+  const defBleedAllowed =
+    bleedMode === 'all-faceup' || (bleedMode === 'summon-only' && ref.zone === 'summon');
+  const atkBleedAllowed = bleedMode !== 'none';
+
   let defenderDies = false;
   let attackerDies = false;
   let overflowToOpponent = 0;
@@ -230,29 +255,29 @@ export function getAttackPreview(
 
   if (poisonKills) {
     defenderDies = !defImmortal;
-    overflowToOpponent = Math.max(0, atk);
+    overflowToOpponent = defBleedAllowed ? Math.max(0, atk) : 0;
   } else if (atkSpeed > defSpeed) {
     // Attacker strikes first
     defenderDies = atk >= targetFort && !defImmortal;
-    overflowToOpponent = Math.max(0, atk - targetFort);
+    overflowToOpponent = defBleedAllowed ? Math.max(0, atk - targetFort) : 0;
     if (!defenderDies) {
       attackerDies = defPower >= attackerFort && !atkImmortal;
-      overflowToSelf = Math.max(0, defPower - attackerFort);
+      overflowToSelf = atkBleedAllowed ? Math.max(0, defPower - attackerFort) : 0;
     }
   } else if (defSpeed > atkSpeed) {
     // Defender strikes first (e.g. Slowstrike attacker or Swiftstrike defender)
     attackerDies = defPower >= attackerFort && !atkImmortal;
-    overflowToSelf = Math.max(0, defPower - attackerFort);
+    overflowToSelf = atkBleedAllowed ? Math.max(0, defPower - attackerFort) : 0;
     if (!attackerDies) {
       defenderDies = atk >= targetFort && !defImmortal;
-      overflowToOpponent = Math.max(0, atk - targetFort);
+      overflowToOpponent = defBleedAllowed ? Math.max(0, atk - targetFort) : 0;
     }
   } else {
     // Simultaneous combat
     defenderDies = atk >= targetFort && !defImmortal;
-    overflowToOpponent = Math.max(0, atk - targetFort);
+    overflowToOpponent = defBleedAllowed ? Math.max(0, atk - targetFort) : 0;
     attackerDies = defPower >= attackerFort && !atkImmortal;
-    overflowToSelf = Math.max(0, defPower - attackerFort);
+    overflowToSelf = atkBleedAllowed ? Math.max(0, defPower - attackerFort) : 0;
   }
 
   const kills = poisonKills || (atk >= targetFort && !(defSpeed > atkSpeed && attackerDies));

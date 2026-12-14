@@ -1,4 +1,4 @@
-import { GameFormat } from '../engine/state';
+import { GameFormat, MatchRules } from '../engine/state';
 import { ConnectionStatus } from './peerTransport';
 import { NetMessage } from './protocol';
 
@@ -28,6 +28,7 @@ export interface PublicRoomSummary {
   maxSeats: number;
   inMatch?: boolean;
   spectatorCount?: number;
+  rules?: MatchRules;
   updatedAt: number;
 }
 

@@ -30,6 +30,8 @@ import {
   GamePhase,
   GameState,
   LogEntry,
+  MatchRules,
+  normalizeMatchRules,
   PendingEffectPrompt,
   PlayerId,
   PlayerState,
@@ -94,6 +96,7 @@ function createCardInstance(ownerId: PlayerId, cardId: string, idx: number): Car
 export interface CreateMatchOptions {
   matchId: string;
   format?: GameFormat;
+  rules?: Partial<MatchRules>;
   players: { id: PlayerId; name: string; teamId?: TeamId; deckCards: Record<string, number> }[];
   seed?: number;
   skipSetup?: boolean;
@@ -101,6 +104,7 @@ export interface CreateMatchOptions {
 
 export function createInitialGameState(opts: CreateMatchOptions): GameState {
   const format: GameFormat = opts.format ?? (opts.players.length === 4 ? '2v2' : '1v1');
+  const rules = normalizeMatchRules(opts.rules);
   const ritualSlotCount = format === '2v2' ? 3 : 5;
   const teams =
     format === '2v2'
@@ -123,6 +127,7 @@ export function createInitialGameState(opts: CreateMatchOptions): GameState {
   const state: GameState = {
     matchId: opts.matchId,
     format,
+    rules,
     teams,
     seq: 1,
     turnNumber: 1,
@@ -149,7 +154,7 @@ export function createInitialGameState(opts: CreateMatchOptions): GameState {
       id: p.id,
       name: p.name,
       teamId,
-      fortitude: 20,
+      fortitude: rules.startingFortitude,
       deck,
       hand: [],
       ritualZones: Array.from({ length: ritualSlotCount }, () => null),
@@ -1315,6 +1320,32 @@ function resolveCombat(state: GameState): void {
 
   for (const targetRef of targets) {
     const defPlayer = state.players[targetRef.playerId];
+    if (!defPlayer) continue;
+
+    // Direct Attack straight at an opponent's Fortitude (when Direct Attack rule is enabled)
+    if (targetRef.zone === 'player') {
+      const directAtk =
+        targets.length > 1
+          ? preCombatBaseAtk
+          : computeSpiritAttackBreakdown(state, pending.attackerPlayerId, attacker, 'summon')
+              .finalAttack;
+      addLog(
+        state,
+        `⚔️ ${attackerDef.name} strikes ${defPlayer.name} directly for ${directAtk} damage!`,
+        'combat'
+      );
+      if (directAtk > 0) {
+        applyOverflowDamage(
+          state,
+          pending.attackerPlayerId,
+          attackerDef,
+          targetRef.playerId,
+          directAtk
+        );
+      }
+      continue;
+    }
+
     const targetCard =
       targetRef.zone === 'summon'
         ? defPlayer.summonZone
@@ -1393,8 +1424,10 @@ function resolveCombat(state: GameState): void {
       targetCard.currentFortitude -= 2;
       addLog(state, `Poisoned Crab sprays aerosol venom for 2 pre-combat damage!`, 'effect');
       if (targetCard.currentFortitude <= 0) {
-        // Any face-up card deals overflow damage to its owner when hit
-        const overflow = Math.max(0, atkPower);
+        const bleedMode = state.rules?.damageBleed ?? 'all-faceup';
+        const poisonOverflowAllowed =
+          bleedMode === 'all-faceup' || (bleedMode === 'summon-only' && targetRef.zone === 'summon');
+        const overflow = poisonOverflowAllowed ? Math.max(0, atkPower) : 0;
         destroyFieldCard(state, targetRef.playerId, targetCard, targetRef.zone, targetRef.slotIndex, {
           playerId: pending.attackerPlayerId,
           card: attacker,
@@ -1414,8 +1447,16 @@ function resolveCombat(state: GameState): void {
     const atkSpeed = (atkSwift ? 1 : 0) - (atkSlow ? 1 : 0);
     const defSpeed = (defSwift ? 1 : 0) - (defSlow ? 1 : 0);
 
-    // Any face-up card deals overflow damage to its owner when hit
-    const overflowAllowed = targetCard.faceUp;
+    // Respect match Damage Bleed rule (all face-up, summon-only, or none)
+    const bleedMode = state.rules?.damageBleed ?? 'all-faceup';
+    const overflowAllowed =
+      bleedMode === 'none'
+        ? false
+        : bleedMode === 'summon-only'
+          ? targetCard.faceUp && targetRef.zone === 'summon'
+          : targetCard.faceUp;
+    const atkOverflowAllowed = bleedMode !== 'none';
+    const targetFieldZone = targetRef.zone;
 
     const dealAttackerStrike = () => {
       const remainingFort = Math.max(0, targetCard.currentFortitude);
@@ -1428,7 +1469,7 @@ function resolveCombat(state: GameState): void {
           state,
           targetRef.playerId,
           targetCard,
-          targetRef.zone,
+          targetFieldZone,
           targetRef.slotIndex,
           { playerId: pending.attackerPlayerId, card: attacker }
         );
@@ -1446,7 +1487,7 @@ function resolveCombat(state: GameState): void {
         return false;
       }
       const remAtkFort = Math.max(0, attacker.currentFortitude);
-      const atkOverflow = defPower > remAtkFort ? defPower - remAtkFort : 0;
+      const atkOverflow = atkOverflowAllowed && defPower > remAtkFort ? defPower - remAtkFort : 0;
       attacker.currentFortitude = Math.max(0, attacker.currentFortitude - defPower);
       let attackerKilled = false;
       if (attacker.currentFortitude <= 0) {

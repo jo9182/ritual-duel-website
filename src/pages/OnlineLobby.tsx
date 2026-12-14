@@ -4,6 +4,7 @@ import { ArrowLeft, Bot, Check, Clock, Copy, Eye, Globe, Link2, Lock, Play, Refr
 import { CpuDifficulty } from '../engine/cpuAi';
 import { buildInviteUrl, LobbySeatInfo } from '../net/protocol';
 import { useGameStore } from '../store/gameStore';
+import { MatchRulesPanel } from '../components/lobby/MatchRulesPanel';
 
 export const OnlineLobby: React.FC = () => {
   const {
@@ -15,6 +16,9 @@ export const OnlineLobby: React.FC = () => {
     isSpectator,
     turnTimerSeconds,
     setTurnTimer,
+    matchRules,
+    setMatchRules,
+    resetMatchRules,
     lobbySeats,
     localViewerId,
     roomCode,
@@ -280,6 +284,17 @@ export const OnlineLobby: React.FC = () => {
               </span>
             </div>
           )}
+        </div>
+
+        {/* Match Rules Toggles (Host can edit; Guests and Spectators see live rules) */}
+        <div style={{ marginTop: '1rem' }}>
+          <MatchRulesPanel
+            rules={matchRules}
+            editable={mode === 'online-host' && !isSpectator}
+            onChange={setMatchRules}
+            onReset={resetMatchRules}
+            compact
+          />
         </div>
 
         {/* Duelist Roster: Spectator Banner, 2v2 Dual-Team Hexagram Roster, or 1v1 2-Seat Roster */}

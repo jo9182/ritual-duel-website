@@ -1,4 +1,4 @@
-import { GameAction, GameFormat, PlayerId, PlayerViewState, TeamId } from '../engine/state';
+import { GameAction, GameFormat, MatchRules, PlayerId, PlayerViewState, TeamId } from '../engine/state';
 import { CardDefinition } from '../types/card';
 
 export interface LobbySeatInfo {
@@ -43,6 +43,7 @@ export type NetMessage =
       seats: LobbySeatInfo[];
       isPublic?: boolean;
       turnTimerSeconds?: 0 | 60 | 90;
+      rules?: MatchRules;
     }
   | {
       type: 'REQUEST_SEAT_SWAP';
@@ -72,6 +73,10 @@ export type NetMessage =
   | {
       type: 'SET_TURN_TIMER';
       seconds: 0 | 60 | 90;
+    }
+  | {
+      type: 'SET_MATCH_RULES';
+      rules: MatchRules;
     }
   | {
       type: 'STATE_SYNC';
