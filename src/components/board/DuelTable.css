@@ -74,9 +74,60 @@
   .duel-main-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .side-folio {
+  .mobile-folio-shell {
+    display: none;
+  }
+  .mobile-folio-shell.open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 950;
+  }
+  .mobile-folio-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(18, 13, 9, 0.62);
+  }
+  .mobile-folio-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(360px, 92vw);
+    z-index: 951;
+    display: flex;
+    flex-direction: column;
+    background: var(--paper-cream);
+    box-shadow: -4px 0 24px rgba(18, 13, 9, 0.45);
+    padding: 0.5rem;
+    overflow-y: auto;
+  }
+  .mobile-folio-panel .side-folio {
     position: static !important;
     max-height: none !important;
+    flex: 1;
+    box-shadow: none;
+  }
+}
+
+.mobile-folio-toggle,
+.mobile-folio-close-bar,
+.mobile-folio-backdrop {
+  display: none;
+}
+
+@media (max-width: 1120px) {
+  .mobile-folio-toggle {
+    display: inline-flex;
+  }
+  .mobile-folio-backdrop {
+    display: block;
+  }
+  .mobile-folio-close-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.35rem 0.5rem 0.55rem;
   }
 }
 
@@ -410,6 +461,11 @@
   overflow-y: visible;
   padding: 0.6rem 0.35rem 0.55rem;
   -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
+}
+
+.hand-card-slot {
+  scroll-snap-align: center;
 }
 
 .hand-cards-row {
@@ -425,6 +481,32 @@
 @media (max-width: 720px) {
   .hand-cards-row .rcard-wrap {
     --card-w: 132px !important;
+  }
+  .duel-shell {
+    padding-bottom: 4.5rem;
+  }
+  .phase-rail {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+  }
+  .phase-stamp {
+    font-size: 0.72rem;
+    padding: 0.2rem 0.48rem;
+    flex-shrink: 0;
+  }
+  .context-action-bar .ink-btn {
+    min-height: 38px;
+  }
+  .floating-phase-dock {
+    right: 0.75rem;
+    bottom: 0.75rem;
+  }
+  .floating-phase-btn {
+    padding: 0.62rem 1rem;
+    font-size: 0.9rem;
   }
 }
 

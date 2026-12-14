@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Clock, Dices, Eye, Flag, LogOut, RefreshCw, Scissors, Settings, Shield, Swords, X } from 'lucide-react';
+import { ArrowRight, Clock, Dices, Eye, Flag, LogOut, RefreshCw, Scissors, ScrollText, Settings, Shield, Swords, X } from 'lucide-react';
 import { playTableSfx } from '../../audio/tableSfx';
 import { CARD_BY_ID } from '../../data/cardLoader';
 import { KEYWORD_GLOSSARY } from '../../data/keywords';
@@ -39,6 +39,7 @@ export const DuelTable: React.FC = () => {
     isSpectator,
     spectatorCount,
     turnDeadlineMs,
+    chatMessages,
     localViewerId,
     switchHotseatSeat,
     dispatchGameAction,
@@ -69,6 +70,15 @@ export const DuelTable: React.FC = () => {
   const [phaseStamp, setPhaseStamp] = useState<{ id: number; text: string } | null>(null);
   const [callouts, setCallouts] = useState<{ id: string; text: string; kind: 'damage' | 'trap' }[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [mobileFolioOpen, setMobileFolioOpen] = useState(false);
+  const [seenChatCount, setSeenChatCount] = useState(0);
+  const unreadChatCount = mobileFolioOpen ? 0 : Math.max(0, chatMessages.length - seenChatCount);
+
+  useEffect(() => {
+    if (mobileFolioOpen) {
+      setSeenChatCount(chatMessages.length);
+    }
+  }, [mobileFolioOpen, chatMessages.length]);
 
   useEffect(() => {
     if (!turnDeadlineMs) return;
@@ -700,6 +710,30 @@ export const DuelTable: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="ink-btn mobile-folio-toggle"
+            style={{ padding: '0.3rem 0.6rem', fontSize: '0.82rem', position: 'relative' }}
+            onClick={() => setMobileFolioOpen((v) => !v)}
+            title="Open Chronicle, Chat, Elements & Table Override"
+          >
+            <ScrollText size={15} /> Log &amp; Chat
+            {unreadChatCount > 0 && (
+              <span
+                style={{
+                  marginLeft: 4,
+                  padding: '0 5px',
+                  borderRadius: 999,
+                  background: 'var(--wax-crimson)',
+                  color: '#fff',
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                }}
+              >
+                {unreadChatCount}
+              </span>
+            )}
+          </button>
           <button
             className="ink-btn ink-btn-ghost"
             style={{ padding: '0.3rem 0.55rem' }}
@@ -1859,14 +1893,32 @@ export const DuelTable: React.FC = () => {
           )}
         </main>
 
-        {/* Right Side Folio: Chronicle Log, Live Wu Xing Breakdown, Wizard's Table Override */}
-        <TableOverrideDrawer
-          viewState={viewState}
-          selfId={selfId}
-          oppId={oppId}
-          dispatch={(a) => dispatchGameAction(a)}
-          sendPing={sendMarginaliaPing}
-        />
+        {/* Right Side Folio: Chronicle Log, Live Wu Xing Breakdown, Wizard's Table Override (collapsible slide-over drawer on <=1120px) */}
+        <div className={`mobile-folio-shell ${mobileFolioOpen ? 'open' : ''}`}>
+          <div className="mobile-folio-backdrop" onClick={() => setMobileFolioOpen(false)} />
+          <div className="mobile-folio-panel">
+            <div className="mobile-folio-close-bar">
+              <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.92rem' }}>
+                CHRONICLE &amp; TABLE FOLIO
+              </strong>
+              <button
+                type="button"
+                className="ink-btn ink-btn-ghost"
+                style={{ padding: '0.25rem 0.55rem', fontSize: '0.8rem' }}
+                onClick={() => setMobileFolioOpen(false)}
+              >
+                <X size={15} /> Close
+              </button>
+            </div>
+            <TableOverrideDrawer
+              viewState={viewState}
+              selfId={selfId}
+              oppId={oppId}
+              dispatch={(a) => dispatchGameAction(a)}
+              sendPing={sendMarginaliaPing}
+            />
+          </div>
+        </div>
       </div>
 
       {/* SETUP MODAL: Cut Opponent's Deck */}

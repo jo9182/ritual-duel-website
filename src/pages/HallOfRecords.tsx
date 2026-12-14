@@ -83,7 +83,7 @@ export const HallOfRecords: React.FC = () => {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'minmax(250px, 310px) minmax(0, 1fr)',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
             gap: '1.1rem',
             alignItems: 'start',
           }}
