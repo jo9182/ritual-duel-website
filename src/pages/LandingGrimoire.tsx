@@ -47,9 +47,12 @@ export const LandingGrimoire: React.FC = () => {
   const activeCustomRuleTags = summarizeCustomRules(matchRules);
 
   useEffect(() => {
-    if (showPublicBrowser) {
+    if (!showPublicBrowser) return;
+    refreshPublicRooms();
+    const id = setInterval(() => {
       refreshPublicRooms();
-    }
+    }, 8000);
+    return () => clearInterval(id);
   }, [showPublicBrowser, refreshPublicRooms]);
 
   const nextNote = () => setNoteIdx((i) => (i + 1) % MARGIN_NOTES.length);

@@ -11,6 +11,7 @@ import {
   MatchRules,
   normalizeMatchRules,
   PlayerId,
+  PlayerViewState,
   TeamId,
 } from '../../src/engine/state';
 import { ChatEntry, LobbySeatInfo, NetMessage } from '../../src/net/protocol';
@@ -49,6 +50,7 @@ interface PersistedRoom {
   customCards: CardDefinition[];
   cpuPlayerIds: PlayerId[];
   gameState: GameState | null;
+  replayFrames?: PlayerViewState[];
   chatMessages: ChatEntry[];
 }
 
@@ -143,6 +145,7 @@ export class RitualRoomDO extends DurableObject<Env> {
         customCards: [],
         cpuPlayerIds: [],
         gameState: null,
+        replayFrames: [],
         chatMessages: [],
       };
       this.persistRoom();
@@ -183,6 +186,22 @@ export class RitualRoomDO extends DurableObject<Env> {
     });
   }
 
+  private captureReplayFrame(): void {
+    if (!this.room?.gameState) return;
+    if (!this.room.replayFrames) this.room.replayFrames = [];
+    // Keep replays compact (~70 frames max, always preserving the latest/final frame)
+    const snap = sanitizeStateForPlayer(this.room.gameState, '__spectator__');
+    // Trim log per frame to last 8 entries so D1 row size stays tiny
+    snap.log = snap.log.slice(-8);
+    if (this.room.replayFrames.length >= 70) {
+      this.room.replayFrames = [
+        this.room.replayFrames[0],
+        ...this.room.replayFrames.slice(2),
+      ];
+    }
+    this.room.replayFrames.push(snap);
+  }
+
   private async recordMatchIfFinished(): Promise<void> {
     if (!this.room?.gameState) return;
     const gs = this.room.gameState;
@@ -214,11 +233,16 @@ export class RitualRoomDO extends DurableObject<Env> {
       };
     });
 
+    const replayJson =
+      this.room.replayFrames && this.room.replayFrames.length > 0
+        ? JSON.stringify(this.room.replayFrames)
+        : null;
+
     try {
       await this.env.DB.prepare(
         `INSERT OR IGNORE INTO match_history
-         (id, room_code, format, winner_label, win_reason, players_json, turn_count, log_json, finished_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, room_code, format, winner_label, win_reason, players_json, turn_count, log_json, finished_at, replay_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
         .bind(
           gs.matchId,
@@ -229,7 +253,8 @@ export class RitualRoomDO extends DurableObject<Env> {
           JSON.stringify(playersSummary),
           gs.turnNumber,
           JSON.stringify(gs.log.slice(-80)),
-          Date.now()
+          Date.now(),
+          replayJson
         )
         .run();
     } catch {
@@ -383,6 +408,7 @@ export class RitualRoomDO extends DurableObject<Env> {
           ? res.state
           : applyGameAction(this.room.gameState, cid, { type: 'ADVANCE_PHASE' }).state;
         this.room.gameState = nextState;
+        this.captureReplayFrame();
         this.refreshTurnDeadline();
         this.persistRoom();
         await this.recordMatchIfFinished();
@@ -709,6 +735,7 @@ export class RitualRoomDO extends DurableObject<Env> {
 
       room.cpuPlayerIds = cpuIds;
       room.recordedMatchId = null;
+      room.replayFrames = [];
       room.gameState = createInitialGameState({
         matchId: `cf-${room.roomCode}-${Date.now()}`,
         format: room.format,
@@ -716,6 +743,7 @@ export class RitualRoomDO extends DurableObject<Env> {
         skipSetup: cpuIds.length > 0,
         players,
       });
+      this.captureReplayFrame();
       this.refreshTurnDeadline();
       this.persistRoom();
       await this.syncDirectory();
@@ -731,6 +759,7 @@ export class RitualRoomDO extends DurableObject<Env> {
         return;
       }
       room.gameState = res.state;
+      this.captureReplayFrame();
       this.refreshTurnDeadline();
       this.persistRoom();
       await this.recordMatchIfFinished();

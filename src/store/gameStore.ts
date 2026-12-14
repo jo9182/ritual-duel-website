@@ -7,7 +7,7 @@ import {
   persistCustomCards,
   registerRemotePeerCards,
 } from '../data/cardLoader';
-import { fetchLiveOfficialCards, triggerOfficialSheetSync } from '../net/cloudApi';
+import { fetchLiveOfficialCards, fetchMatchReplay, triggerOfficialSheetSync } from '../net/cloudApi';
 import { PRESET_DECKS } from '../data/presetDecks';
 import { chooseNextCpuAction, CpuDifficulty } from '../engine/cpuAi';
 import { applyGameAction, createInitialGameState } from '../engine/reducer';
@@ -202,6 +202,9 @@ interface GameStoreState {
   matchRules: MatchRules;
   tutorialActive: boolean;
   tutorialStepIndex: number;
+  replayFrames: PlayerViewState[] | null;
+  replayIndex: number;
+  replayTitle: string;
   publicRooms: PublicRoomSummary[];
   loadingPublicRooms: boolean;
   lobbySeats: LobbySeatInfo[];
@@ -235,6 +238,9 @@ interface GameStoreState {
   startTutorialMatch: () => void;
   advanceTutorialStep: () => void;
   dismissTutorial: () => void;
+  openMatchReplay: (matchId: string, title: string) => Promise<void>;
+  setReplayIndex: (idx: number) => void;
+  closeReplay: () => void;
   start2v2LocalMatch: (mode: 'hotseat' | 'solo', deckIds: [string, string, string, string]) => void;
   start2v2CpuMatch: (deckIds: [string, string, string, string], difficulty?: CpuDifficulty) => void;
   hostOnlineRoom: (format?: GameFormat, isPublic?: boolean) => void;
@@ -854,6 +860,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     matchRules: { ...DEFAULT_MATCH_RULES },
     tutorialActive: false,
     tutorialStepIndex: 0,
+    replayFrames: null,
+    replayIndex: 0,
+    replayTitle: '',
     publicRooms: [],
     loadingPublicRooms: false,
     lobbySeats: [],
@@ -1003,6 +1012,54 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set((s) => ({ tutorialStepIndex: Math.min(6, s.tutorialStepIndex + 1) })),
 
     dismissTutorial: () => set({ tutorialActive: false }),
+
+    openMatchReplay: async (matchId, title) => {
+      try {
+        const frames = await fetchMatchReplay(matchId);
+        if (frames.length === 0) {
+          pushToast('No replay frames stored for this match.', 'error');
+          return;
+        }
+        clearCpuTimer();
+        activeTransport?.dispose();
+        activeTransport = null;
+        activeWsTransport?.dispose();
+        activeWsTransport = null;
+        set({
+          mode: 'none',
+          isSpectator: true,
+          spectatorCount: 0,
+          turnDeadlineMs: null,
+          tutorialActive: false,
+          replayFrames: frames,
+          replayIndex: 0,
+          replayTitle: title,
+          localViewerId: '__spectator__',
+          viewState: frames[0],
+          route: 'duel',
+        });
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Could not load replay.', 'error');
+      }
+    },
+
+    setReplayIndex: (idx) => {
+      const frames = get().replayFrames;
+      if (!frames || frames.length === 0) return;
+      const clamped = Math.max(0, Math.min(frames.length - 1, idx));
+      set({ replayIndex: clamped, viewState: frames[clamped] });
+    },
+
+    closeReplay: () => {
+      set({
+        replayFrames: null,
+        replayIndex: 0,
+        replayTitle: '',
+        isSpectator: false,
+        viewState: null,
+        route: 'records',
+      });
+    },
 
     start2v2LocalMatch: (mode, deckIds) => {
       clearCpuTimer();
@@ -1611,6 +1668,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         turnDeadlineMs: null,
         tutorialActive: false,
         tutorialStepIndex: 0,
+        replayFrames: null,
+        replayIndex: 0,
+        replayTitle: '',
         lobbySeats: [],
         chatMessages: [],
         cpuPlayerIds: [],

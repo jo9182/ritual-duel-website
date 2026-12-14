@@ -1,6 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ChevronDown, ChevronUp, RefreshCw, ScrollText, Trophy } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  Play,
+  Radio,
+  RefreshCw,
+  ScrollText,
+  Trophy,
+  Users,
+} from 'lucide-react';
+import { summarizeCustomRules } from '../engine/state';
 import { fetchMatchHistory, LeaderboardRow, MatchHistoryEntry } from '../net/cloudApi';
+import { fetchPublicRooms, PublicRoomSummary } from '../net/wsTransport';
 import { useGameStore } from '../store/gameStore';
 
 function formatTimeAgo(ts: number): string {
@@ -16,29 +29,60 @@ function formatTimeAgo(ts: number): string {
 
 export const HallOfRecords: React.FC = () => {
   const setRoute = useGameStore((s) => s.setRoute);
+  const joinOnlineRoom = useGameStore((s) => s.joinOnlineRoom);
+  const spectateOnlineRoom = useGameStore((s) => s.spectateOnlineRoom);
+  const openMatchReplay = useGameStore((s) => s.openMatchReplay);
+
   const [matches, setMatches] = useState<MatchHistoryEntry[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([]);
+  const [liveRooms, setLiveRooms] = useState<PublicRoomSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingReplayId, setLoadingReplayId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
 
-  const load = async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const data = await fetchMatchHistory();
-      setMatches(data.matches);
-      setLeaderboard(data.leaderboard);
+      const [historyData, roomsData] = await Promise.all([
+        fetchMatchHistory(),
+        fetchPublicRooms(),
+      ]);
+      setMatches(historyData.matches);
+      setLeaderboard(historyData.leaderboard);
+      setLiveRooms(roomsData);
+      setLastUpdatedAt(Date.now());
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load(false);
+  }, [load]);
+
+  // Live-updating poll every 8 seconds while Auto-Refresh is enabled
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const id = setInterval(() => {
+      load(true);
+    }, 8000);
+    return () => clearInterval(id);
+  }, [autoRefresh, load]);
+
+  const handleOpenReplay = async (m: MatchHistoryEntry) => {
+    setLoadingReplayId(m.id);
+    try {
+      await openMatchReplay(m.id, `${m.roomCode} (${m.format.toUpperCase()})`);
+    } finally {
+      setLoadingReplayId(null);
     }
   };
 
-  useEffect(() => {
-    load();
-  }, []);
-
   return (
     <div style={{ minHeight: '100vh', padding: '1.5rem 1.25rem 3rem' }}>
-      <div style={{ maxWidth: 960, margin: '0 auto' }}>
+      <div style={{ maxWidth: 980, margin: '0 auto' }}>
         <div
           style={{
             display: 'flex',
@@ -46,7 +90,7 @@ export const HallOfRecords: React.FC = () => {
             alignItems: 'center',
             gap: '0.75rem',
             flexWrap: 'wrap',
-            marginBottom: '1rem',
+            marginBottom: '0.85rem',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
@@ -57,28 +101,200 @@ export const HallOfRecords: React.FC = () => {
               HALL OF RECORDS
             </h1>
           </div>
-          <button
-            type="button"
-            className="ink-btn"
-            onClick={load}
-            disabled={loading}
-            style={{ fontSize: '0.8rem' }}
-          >
-            <RefreshCw size={14} /> {loading ? 'Refreshing...' : 'Refresh'}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`ink-btn ${autoRefresh ? 'ink-btn-primary' : 'ink-btn-ghost'}`}
+              onClick={() => setAutoRefresh((v) => !v)}
+              style={{ fontSize: '0.78rem' }}
+              title="Toggle 8-second live polling for active and finished matches"
+            >
+              <Radio size={14} /> {autoRefresh ? 'Live Feed: ON' : 'Live Feed: Paused'}
+            </button>
+            <button
+              type="button"
+              className="ink-btn"
+              onClick={() => load(false)}
+              disabled={loading}
+              style={{ fontSize: '0.78rem' }}
+            >
+              <RefreshCw size={14} /> {loading ? 'Refreshing...' : 'Refresh'}
+            </button>
+          </div>
         </div>
 
         <p
           style={{
             marginTop: 0,
-            marginBottom: '1.25rem',
+            marginBottom: '1.1rem',
             color: 'var(--ink-faded)',
-            fontSize: '0.95rem',
+            fontSize: '0.92rem',
           }}
         >
-          Completed online Ritual Duels are archived automatically on Cloudflare D1. Click any match
-          to read its Chronicle log.
+          Watch live public Ritual Duels as they happen, or step through completed online matches in
+          the Replay Viewer.
+          {lastUpdatedAt && (
+            <span style={{ marginLeft: 8, fontSize: '0.8rem' }}>
+              (Updated {formatTimeAgo(lastUpdatedAt)})
+            </span>
+          )}
         </p>
+
+        {/* Live-Updating Active Public Rooms & Ongoing Matches */}
+        <section
+          className="parchment-panel"
+          style={{ padding: '0.9rem 1.1rem', marginBottom: '1.1rem' }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.5rem',
+              marginBottom: '0.65rem',
+              borderBottom: '1.5px solid var(--ink-black)',
+              paddingBottom: '0.4rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <Radio size={17} color="var(--wax-crimson)" />
+              <h2 style={{ margin: 0, fontSize: '1.08rem' }}>
+                Live &amp; Open Public Matches ({liveRooms.length})
+              </h2>
+            </div>
+            <span className="marginalia" style={{ fontSize: '0.78rem' }}>
+              {autoRefresh ? 'Auto-updating every 8s' : 'Auto-update paused'}
+            </span>
+          </div>
+
+          {liveRooms.length === 0 ? (
+            <div style={{ fontSize: '0.88rem', color: 'var(--ink-faded)' }}>
+              No public matches active right now. Start a Public Room or Quick Match from the home
+              page and it will appear here live!
+            </div>
+          ) : (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))',
+                gap: '0.6rem',
+              }}
+            >
+              {liveRooms.map((r) => {
+                const ruleTags = summarizeCustomRules(r.rules);
+                return (
+                  <div
+                    key={r.roomCode}
+                    style={{
+                      padding: '0.6rem 0.75rem',
+                      border: `1.5px solid ${r.inMatch ? 'var(--wax-crimson)' : 'rgba(25,21,17,0.3)'}`,
+                      borderRadius: 4,
+                      background: r.inMatch ? 'rgba(139, 30, 30, 0.06)' : 'rgba(255,255,255,0.55)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        <span
+                          style={{
+                            fontFamily: 'var(--font-display)',
+                            fontSize: '0.68rem',
+                            padding: '1px 5px',
+                            borderRadius: 3,
+                            background: r.inMatch ? 'var(--wax-crimson)' : 'var(--herb-green)',
+                            color: '#fff',
+                          }}
+                        >
+                          {r.inMatch ? 'LIVE' : 'OPEN'}
+                        </span>
+                        <strong style={{ fontSize: '0.92rem' }}>{r.hostName}</strong>
+                      </div>
+                      <span className="marginalia" style={{ fontSize: '0.76rem' }}>
+                        {r.roomCode}
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span className="marginalia" style={{ fontSize: '0.78rem' }}>
+                        <Users size={12} style={{ verticalAlign: 'middle' }} />{' '}
+                        {r.format === '2v2' ? '⬡ 2v2' : '1v1'} · {r.filledSeats}/{r.maxSeats} seats
+                        {r.spectatorCount ? ` · 👁 ${r.spectatorCount}` : ''}
+                      </span>
+
+                      {r.inMatch ? (
+                        <button
+                          type="button"
+                          className="ink-btn ink-btn-crimson"
+                          style={{ fontSize: '0.74rem', padding: '2px 8px' }}
+                          onClick={() => spectateOnlineRoom(r.roomCode)}
+                        >
+                          <Eye size={12} /> Watch Live
+                        </button>
+                      ) : (
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <button
+                            type="button"
+                            className="ink-btn ink-btn-primary"
+                            style={{ fontSize: '0.74rem', padding: '2px 8px' }}
+                            onClick={() => joinOnlineRoom(r.roomCode)}
+                          >
+                            Join
+                          </button>
+                          <button
+                            type="button"
+                            className="ink-btn ink-btn-ghost"
+                            style={{ fontSize: '0.74rem', padding: '2px 7px' }}
+                            onClick={() => spectateOnlineRoom(r.roomCode)}
+                          >
+                            <Eye size={12} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {ruleTags.length > 0 && (
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        {ruleTags.map((tag) => (
+                          <span
+                            key={tag}
+                            style={{
+                              fontFamily: 'var(--font-display)',
+                              fontSize: '0.64rem',
+                              padding: '1px 5px',
+                              borderRadius: 3,
+                              border: '1px solid var(--ink-iron)',
+                              color: 'var(--wax-crimson)',
+                              background: 'rgba(255,250,238,0.8)',
+                            }}
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
         <div
           style={{
@@ -210,24 +426,30 @@ export const HallOfRecords: React.FC = () => {
                         overflow: 'hidden',
                       }}
                     >
-                      <button
-                        type="button"
-                        onClick={() => setExpandedId(isOpen ? null : m.id)}
+                      <div
                         style={{
-                          width: '100%',
-                          textAlign: 'left',
-                          background: 'transparent',
-                          border: 'none',
                           padding: '0.65rem 0.75rem',
-                          cursor: 'pointer',
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
-                          gap: '0.75rem',
-                          color: 'var(--ink-black)',
+                          gap: '0.6rem',
+                          flexWrap: 'wrap',
                         }}
                       >
-                        <div style={{ minWidth: 0 }}>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedId(isOpen ? null : m.id)}
+                          style={{
+                            flex: '1 1 200px',
+                            textAlign: 'left',
+                            background: 'transparent',
+                            border: 'none',
+                            padding: 0,
+                            cursor: 'pointer',
+                            color: 'var(--ink-black)',
+                            minWidth: 0,
+                          }}
+                        >
                           <div
                             style={{
                               display: 'flex',
@@ -278,11 +500,31 @@ export const HallOfRecords: React.FC = () => {
                               {m.winReason}
                             </div>
                           )}
+                        </button>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                          {m.hasReplay && (
+                            <button
+                              type="button"
+                              className="ink-btn ink-btn-primary"
+                              style={{ fontSize: '0.74rem', padding: '0.25rem 0.55rem' }}
+                              disabled={loadingReplayId === m.id}
+                              onClick={() => handleOpenReplay(m)}
+                            >
+                              <Play size={12} /> {loadingReplayId === m.id ? 'Loading...' : 'Replay'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="ink-btn ink-btn-ghost"
+                            style={{ padding: '0.25rem 0.4rem' }}
+                            onClick={() => setExpandedId(isOpen ? null : m.id)}
+                            title="Toggle Chronicle log"
+                          >
+                            {isOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                          </button>
                         </div>
-                        <div style={{ flexShrink: 0, color: 'var(--ink-faded)' }}>
-                          {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                        </div>
-                      </button>
+                      </div>
 
                       {isOpen && (
                         <div

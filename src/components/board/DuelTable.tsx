@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Clock, Dices, Eye, Flag, LogOut, RefreshCw, Scissors, ScrollText, Settings, Shield, Swords, X } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Clock, Dices, Eye, Flag, LogOut, Pause, Play, RefreshCw, Scissors, ScrollText, Settings, Shield, Swords, X } from 'lucide-react';
 import { playTableSfx } from '../../audio/tableSfx';
 import { CARD_BY_ID } from '../../data/cardLoader';
 import { KEYWORD_GLOSSARY } from '../../data/keywords';
@@ -45,6 +45,11 @@ export const DuelTable: React.FC = () => {
     tutorialStepIndex,
     advanceTutorialStep,
     dismissTutorial,
+    replayFrames,
+    replayIndex,
+    replayTitle,
+    setReplayIndex,
+    closeReplay,
     localViewerId,
     switchHotseatSeat,
     dispatchGameAction,
@@ -76,7 +81,18 @@ export const DuelTable: React.FC = () => {
   const [callouts, setCallouts] = useState<{ id: string; text: string; kind: 'damage' | 'trap' }[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [mobileFolioOpen, setMobileFolioOpen] = useState(false);
+  const [replayPlaying, setReplayPlaying] = useState(false);
   const [seenChatCount, setSeenChatCount] = useState(0);
+
+  useEffect(() => {
+    if (!replayPlaying || !replayFrames) return;
+    if (replayIndex >= replayFrames.length - 1) {
+      setReplayPlaying(false);
+      return;
+    }
+    const id = setTimeout(() => setReplayIndex(replayIndex + 1), 1100);
+    return () => clearTimeout(id);
+  }, [replayPlaying, replayFrames, replayIndex, setReplayIndex]);
   const unreadChatCount = mobileFolioOpen ? 0 : Math.max(0, chatMessages.length - seenChatCount);
 
   useEffect(() => {
@@ -843,6 +859,90 @@ export const DuelTable: React.FC = () => {
       {/* Main Grid: Playmat + Side Folio */}
       <div className="duel-main-grid">
         <main className="parchment-sheet playmat-arena">
+          {replayFrames && (
+            <div
+              style={{
+                padding: '0.55rem 0.85rem',
+                background: 'linear-gradient(135deg, #fbf4df 0%, #f1e3c0 100%)',
+                border: '2px solid var(--ink-black)',
+                borderRadius: 5,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.6rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.86rem', color: 'var(--wax-crimson)' }}>
+                  REPLAY: {replayTitle}
+                </strong>
+                <span className="marginalia" style={{ fontSize: '0.8rem' }}>
+                  Step {replayIndex + 1} / {replayFrames.length} · Turn {viewState.turnNumber} ({viewState.phase})
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="ink-btn ink-btn-ghost"
+                  style={{ padding: '0.25rem 0.5rem', fontSize: '0.78rem' }}
+                  disabled={replayIndex <= 0}
+                  onClick={() => {
+                    setReplayPlaying(false);
+                    setReplayIndex(replayIndex - 1);
+                  }}
+                >
+                  <ChevronLeft size={14} /> Prev
+                </button>
+                <button
+                  type="button"
+                  className="ink-btn ink-btn-primary"
+                  style={{ padding: '0.25rem 0.6rem', fontSize: '0.78rem' }}
+                  onClick={() => {
+                    if (replayIndex >= replayFrames.length - 1) setReplayIndex(0);
+                    setReplayPlaying((p) => !p);
+                  }}
+                >
+                  {replayPlaying ? <Pause size={13} /> : <Play size={13} />} {replayPlaying ? 'Pause' : 'Play'}
+                </button>
+                <button
+                  type="button"
+                  className="ink-btn ink-btn-ghost"
+                  style={{ padding: '0.25rem 0.5rem', fontSize: '0.78rem' }}
+                  disabled={replayIndex >= replayFrames.length - 1}
+                  onClick={() => {
+                    setReplayPlaying(false);
+                    setReplayIndex(replayIndex + 1);
+                  }}
+                >
+                  Next <ChevronRight size={14} />
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0, replayFrames.length - 1)}
+                  value={replayIndex}
+                  onChange={(e) => {
+                    setReplayPlaying(false);
+                    setReplayIndex(Number(e.target.value));
+                  }}
+                  style={{ width: 120 }}
+                  aria-label="Replay timeline"
+                />
+                <button
+                  type="button"
+                  className="ink-btn"
+                  style={{ padding: '0.25rem 0.55rem', fontSize: '0.78rem' }}
+                  onClick={() => {
+                    setReplayPlaying(false);
+                    closeReplay();
+                  }}
+                >
+                  <X size={13} /> Exit Replay
+                </button>
+              </div>
+            </div>
+          )}
           {tutorialActive && (
             <TutorialCoachBanner
               viewState={viewState}

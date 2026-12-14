@@ -1,4 +1,5 @@
 import { CardDefinition, DeckList } from '../types/card';
+import { PlayerViewState } from '../engine/state';
 import { getConfiguredWorkerUrl } from './wsTransport';
 
 export interface SharedDeckSummary {
@@ -44,6 +45,7 @@ export interface MatchHistoryEntry {
   turnCount: number;
   log: { id: string; turn: number; text: string; kind: string }[];
   finishedAt: number;
+  hasReplay?: boolean;
 }
 
 export interface LeaderboardRow {
@@ -193,4 +195,14 @@ export async function fetchMatchHistory(): Promise<{
     matches: Array.isArray(data.matches) ? data.matches : [],
     leaderboard: Array.isArray(data.leaderboard) ? data.leaderboard : [],
   };
+}
+
+export async function fetchMatchReplay(matchId: string): Promise<PlayerViewState[]> {
+  const res = await fetch(`${apiBase()}/api/matches/${encodeURIComponent(matchId)}/replay`);
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || 'Replay not available for this match.');
+  }
+  const data = (await res.json()) as { frames?: PlayerViewState[] };
+  return Array.isArray(data.frames) ? data.frames : [];
 }

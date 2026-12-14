@@ -123,9 +123,44 @@ export default {
     }
 
     // ---- MATCH HISTORY & HALL OF RECORDS LEADERBOARD (D1) ----
+    const replayMatch = url.pathname.match(/^\/api\/matches\/([^/]+)\/replay$/);
+    if (replayMatch && request.method === 'GET') {
+      const matchId = decodeURIComponent(replayMatch[1]);
+      const row = await env.DB.prepare(
+        `SELECT id, room_code, format, winner_label, replay_json
+         FROM match_history
+         WHERE id = ?`
+      )
+        .bind(matchId)
+        .first<{
+          id: string;
+          room_code: string;
+          format: string;
+          winner_label: string;
+          replay_json: string | null;
+        }>();
+      if (!row || !row.replay_json) {
+        return Response.json(
+          { error: 'Replay not available for this match.' },
+          { status: 404, headers: CORS_HEADERS }
+        );
+      }
+      return Response.json(
+        {
+          id: row.id,
+          roomCode: row.room_code,
+          format: row.format,
+          winnerLabel: row.winner_label,
+          frames: JSON.parse(row.replay_json),
+        },
+        { headers: CORS_HEADERS }
+      );
+    }
+
     if (url.pathname === '/api/matches' && request.method === 'GET') {
       const { results } = await env.DB.prepare(
-        `SELECT id, room_code, format, winner_label, win_reason, players_json, turn_count, log_json, finished_at
+        `SELECT id, room_code, format, winner_label, win_reason, players_json, turn_count, log_json, finished_at,
+                CASE WHEN replay_json IS NOT NULL THEN 1 ELSE 0 END AS has_replay
          FROM match_history
          ORDER BY finished_at DESC
          LIMIT 30`
@@ -139,6 +174,7 @@ export default {
         turn_count: number;
         log_json: string;
         finished_at: number;
+        has_replay: number;
       }>();
 
       const matches = (results ?? []).map((r) => ({
@@ -157,6 +193,7 @@ export default {
         turnCount: r.turn_count,
         log: JSON.parse(r.log_json || '[]') as { id: string; turn: number; text: string; kind: string }[],
         finishedAt: r.finished_at,
+        hasReplay: r.has_replay === 1,
       }));
 
       // Aggregate leaderboard across recent human players
