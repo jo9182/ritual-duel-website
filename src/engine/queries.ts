@@ -685,14 +685,15 @@ export function getLegalAttackTargets(
     return revengeTargets;
   }
 
-  // Optional Direct Attack rule (either when opponent has an empty field or always)
+  // Optional Direct Attack rule (when opponent's Summon Zone is clear, or always)
+  // Note: Protective Candle/Salt/etc. already return early above; Ritual Zone cards do not block direct attacks.
   const directMode = state.rules?.directAttack ?? 'off';
   if (directMode !== 'off') {
     for (const oppId of enemyIds) {
       const opp = state.players[oppId];
       if (!opp) continue;
-      const hasFieldCard = Boolean(opp.summonZone) || opp.ritualZones.some((s) => s !== null);
-      if (directMode === 'always' || !hasFieldCard) {
+      const summonClear = !opp.summonZone;
+      if (directMode === 'always' || summonClear) {
         allTargets.push({
           playerId: oppId,
           zone: 'player',
@@ -724,14 +725,14 @@ export function getAvailableBlockers(
   for (const t of targets) {
     for (const m of getTeamMemberIds(state, t.playerId)) defendingTeamMembers.add(m);
   }
-  const attackingRitual = targets.some((t) => t.zone === 'ritual');
+  const attackingRitualOrDirect = targets.some((t) => t.zone === 'ritual' || t.zone === 'player');
 
   for (const defId of defendingTeamMembers) {
     const defPlayer = state.players[defId];
     if (!defPlayer) continue;
-    // 1. Standard Blocker in Summon Zone (when Ritual Zone is targeted)
+    // 1. Standard Blocker in Summon Zone (when Ritual Zone or Player directly is targeted)
     if (
-      attackingRitual &&
+      attackingRitualOrDirect &&
       defPlayer.summonZone &&
       !isHiddenCard(defPlayer.summonZone) &&
       defPlayer.summonZone.faceUp &&

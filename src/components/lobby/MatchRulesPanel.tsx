@@ -121,29 +121,45 @@ export const MatchRulesPanel: React.FC<MatchRulesPanelProps> = ({
             onChange={(e) => onChange?.({ directAttack: e.target.value as DirectAttackMode })}
           >
             <option value="off">Off (Field Only, Standard)</option>
-            <option value="empty-board">When Opponent Field is Empty</option>
+            <option value="empty-board">When Summon Zone is Clear</option>
             <option value="always">Always Allowed</option>
           </select>
         </label>
 
-        {/* Starting Fortitude */}
+        {/* Starting Fortitude (1 to 40) */}
         <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: '0.8rem' }}>
           <span style={{ fontFamily: 'var(--font-display)', color: 'var(--ink-sepia)' }}>
-            STARTING FORTITUDE
+            STARTING FORTITUDE (MAX 40)
           </span>
-          <select
-            className="ink-input"
-            style={{ fontSize: '0.82rem', padding: '0.28rem 0.45rem' }}
-            value={rules.startingFortitude}
-            disabled={!editable}
-            onChange={(e) =>
-              onChange?.({ startingFortitude: Number(e.target.value) as 15 | 20 | 30 })
-            }
-          >
-            <option value={15}>15 HP (Blitz)</option>
-            <option value={20}>20 HP (Standard)</option>
-            <option value={30}>30 HP (Long Duel)</option>
-          </select>
+          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+            <input
+              type="number"
+              className="ink-input"
+              min={1}
+              max={40}
+              style={{ width: 66, fontSize: '0.82rem', padding: '0.26rem 0.4rem' }}
+              value={rules.startingFortitude}
+              disabled={!editable}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                if (Number.isFinite(n)) {
+                  onChange?.({ startingFortitude: Math.max(1, Math.min(40, Math.round(n))) });
+                }
+              }}
+            />
+            {[20, 30, 40].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className={`ink-btn ${rules.startingFortitude === preset ? 'ink-btn-primary' : 'ink-btn-ghost'}`}
+                style={{ fontSize: '0.72rem', padding: '0.22rem 0.45rem' }}
+                disabled={!editable}
+                onClick={() => onChange?.({ startingFortitude: preset })}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
         </label>
       </div>
 

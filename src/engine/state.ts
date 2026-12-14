@@ -12,8 +12,8 @@ export interface MatchRules {
   damageBleed: DamageBleedMode;
   /** Whether a Summoned Spirit can attack an opponent directly for full ATK */
   directAttack: DirectAttackMode;
-  /** Starting player Fortitude (HP) */
-  startingFortitude: 15 | 20 | 30;
+  /** Starting player Fortitude (HP, 1 to 40) */
+  startingFortitude: number;
   /** Whether newly summoned spirits have Summoning Fatigue */
   summoningFatigue: boolean;
   /** Whether Combat is locked on Round 1 */
@@ -38,8 +38,8 @@ export function normalizeMatchRules(raw?: Partial<MatchRules> | null): MatchRule
     raw.directAttack === 'empty-board' || raw.directAttack === 'always'
       ? raw.directAttack
       : 'off';
-  const startingFortitude: 15 | 20 | 30 =
-    raw.startingFortitude === 15 || raw.startingFortitude === 30 ? raw.startingFortitude : 20;
+  const rawFort = typeof raw.startingFortitude === 'number' ? Math.round(raw.startingFortitude) : 20;
+  const startingFortitude = Number.isFinite(rawFort) ? Math.max(1, Math.min(40, rawFort)) : 20;
   return {
     damageBleed,
     directAttack,
@@ -54,7 +54,7 @@ export function summarizeCustomRules(rules?: MatchRules | null): string[] {
   const tags: string[] = [];
   if (r.damageBleed === 'summon-only') tags.push('Bleed: Summon Only');
   else if (r.damageBleed === 'none') tags.push('Bleed: Off');
-  if (r.directAttack === 'empty-board') tags.push('Direct: Empty Board');
+  if (r.directAttack === 'empty-board') tags.push('Direct: Open Summon');
   else if (r.directAttack === 'always') tags.push('Direct: Always');
   if (r.startingFortitude !== 20) tags.push(`${r.startingFortitude} HP`);
   if (!r.summoningFatigue) tags.push('No Fatigue');

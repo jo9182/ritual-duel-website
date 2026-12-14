@@ -22,12 +22,12 @@ function makeSpirit(ownerId: string, cardId: string, fort = 1): CardInstance {
 describe('Custom Match Rules', () => {
   const deck = PRESET_DECKS[0].cards;
 
-  it('applies startingFortitude, summoningFatigue: false, and roundOneCombatLock: false', () => {
+  it('applies startingFortitude up to 40, summoningFatigue: false, and roundOneCombatLock: false', () => {
     const state = createInitialGameState({
       matchId: 'rules-1',
       skipSetup: true,
       rules: {
-        startingFortitude: 30,
+        startingFortitude: 40,
         summoningFatigue: false,
         roundOneCombatLock: false,
       },
@@ -37,8 +37,8 @@ describe('Custom Match Rules', () => {
       ],
     });
 
-    expect(state.players.p1.fortitude).toBe(30);
-    expect(state.players.p2.fortitude).toBe(30);
+    expect(state.players.p1.fortitude).toBe(40);
+    expect(state.players.p2.fortitude).toBe(40);
     expect(isCombatUnlocked(state)).toBe(true);
 
     const freshSpirit = makeSpirit('p1', 'young-shining-griffin', 1);
@@ -77,7 +77,7 @@ describe('Custom Match Rules', () => {
     }
   });
 
-  it('enables direct attacks when directAttack is empty-board or always', () => {
+  it('enables direct attacks when Summon Zone is clear even if Ritual Zone has cards', () => {
     const state = createInitialGameState({
       matchId: 'direct-1',
       skipSetup: true,
@@ -90,11 +90,17 @@ describe('Custom Match Rules', () => {
     state.phase = 'COMBAT';
     state.turnNumber = 2;
     state.players.p1.summonZone = makeSpirit('p1', 'bruiser-crab', 15);
+    // Opponent has a normal spirit in Ritual Zone, but empty Summon Zone -> direct attack is STILL legal!
+    state.players.p2.ritualZones[0] = makeSpirit('p2', 'young-shining-griffin', 1);
 
-    // Empty opponent board -> direct attack is legal
-    const targetsEmpty = getLegalAttackTargets(state, 'p1');
-    const directRef = targetsEmpty.find((t) => t.zone === 'player');
+    const targetsOpenSummon = getLegalAttackTargets(state, 'p1');
+    const directRef = targetsOpenSummon.find((t) => t.zone === 'player');
     expect(directRef).toBeDefined();
+
+    // If opponent has a Spirit in Summon Zone, direct attack is NOT legal in empty-board mode
+    state.players.p2.summonZone = makeSpirit('p2', 'young-shining-griffin', 1);
+    expect(getLegalAttackTargets(state, 'p1').some((t) => t.zone === 'player')).toBe(false);
+    state.players.p2.summonZone = null;
 
     // Execute direct attack
     const res = applyGameAction(state, 'p1', {
