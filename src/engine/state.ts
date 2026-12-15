@@ -219,7 +219,9 @@ export type PendingEffectKind =
   | 'TRIBUTE_HEAL_SUMMON'
   | 'RECAST_TARGET'
   | 'CURSE_ITEM_TARGET'
-  | 'FETCH_LAND_ANYWHERE';
+  | 'FETCH_LAND_ANYWHERE'
+  | 'SET_FROM_HAND'
+  | 'SUMMON_HUMAN_FREE';
 
 export interface EffectChoiceOption {
   /** instanceId of the candidate card (or slot key like "slot-0" for RECALL_SUMMON) */

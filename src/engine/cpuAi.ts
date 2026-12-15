@@ -131,6 +131,34 @@ function choosePendingEffectOption(view: PlayerViewState, cpuId: PlayerId): Game
     };
   }
 
+  if (prompt.kind === 'SET_FROM_HAND') {
+    const ranked = [...prompt.options].sort((a, b) => {
+      const da = CARD_BY_ID[a.cardId];
+      const db = CARD_BY_ID[b.cardId];
+      const sa = da?.type === 'trap' ? 20 : 10 - (da?.level ?? 3);
+      const sb = db?.type === 'trap' ? 20 : 10 - (db?.level ?? 3);
+      return sb - sa;
+    });
+    return {
+      type: 'RESOLVE_EFFECT_CHOICE',
+      promptId: prompt.id,
+      chosenInstanceId: ranked[0]?.instanceId ?? null,
+    };
+  }
+
+  if (prompt.kind === 'SUMMON_HUMAN_FREE') {
+    const ranked = [...prompt.options].sort((a, b) => {
+      const da = CARD_BY_ID[a.cardId];
+      const db = CARD_BY_ID[b.cardId];
+      return ((db?.attack ?? 0) + (db?.fortitude ?? 0)) - ((da?.attack ?? 0) + (da?.fortitude ?? 0));
+    });
+    return {
+      type: 'RESOLVE_EFFECT_CHOICE',
+      promptId: prompt.id,
+      chosenInstanceId: ranked[0]?.instanceId ?? null,
+    };
+  }
+
   // Score each option intelligently based on prompt kind
   const ranked = [...prompt.options].sort((a, b) => {
     const da = CARD_BY_ID[a.cardId];

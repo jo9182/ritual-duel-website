@@ -1272,6 +1272,100 @@ function resolveOnEnterEffects(
     }
   }
 
+  if (def.id === 'table-flip') {
+    addLog(state, `Table flip! Every card on the field is destroyed!`, 'effect');
+    for (const pid of state.turnOrder) {
+      const p = state.players[pid];
+      if (p.summonZone) {
+        const sc = p.summonZone;
+        p.summonZone = null;
+        resetCardForGrave(sc);
+        p.cemetery.push(sc);
+      }
+      p.ritualZones.forEach((slot, idx) => {
+        if (slot) {
+          p.ritualZones[idx] = null;
+          resetCardForGrave(slot);
+          p.cemetery.push(slot);
+        }
+      });
+      if (p.landZone) {
+        const lc = p.landZone;
+        p.landZone = null;
+        resetCardForGrave(lc);
+        p.cemetery.push(lc);
+      }
+    }
+    if (state.teams) {
+      for (const tid of ['teamA', 'teamB'] as const) {
+        const tl = state.teams[tid].landZone;
+        if (tl) {
+          state.teams[tid].landZone = null;
+          resetCardForGrave(tl);
+          state.players[tl.ownerId]?.cemetery.push(tl);
+        }
+      }
+    }
+  }
+
+  if (def.id === 'double-set') {
+    const openSlots = player.ritualZones.filter((s) => s === null).length;
+    const setCount = Math.min(2, openSlots, player.hand.length);
+    if (setCount > 0) {
+      const handOpts: EffectChoiceOption[] = player.hand.map((c) => ({
+        instanceId: c.instanceId,
+        cardId: c.cardId,
+        ownerId: playerId,
+        sublabel: 'Hand -> Set Face-Down',
+      }));
+      for (let i = 0; i < setCount; i++) {
+        enqueueEffect(state, {
+          kind: 'SET_FROM_HAND',
+          playerId,
+          sourceCardId: def.id,
+          sourceCardName: def.name,
+          title: `Double set (${i + 1}/${setCount}): Set a Card!`,
+          description: 'Choose a card from your hand to Set face-down in an open Ritual Zone.',
+          options: handOpts,
+          allowSkip: true,
+        });
+      }
+    } else {
+      addLog(state, `Double set activated, but no open Ritual Zones or hand cards were available.`, 'effect');
+    }
+  }
+
+  if (def.id === 'call-for-help') {
+    const hasOpenSlot = !player.summonZone || player.ritualZones.some((s) => s === null);
+    const humanOpts: EffectChoiceOption[] = hasOpenSlot
+      ? player.hand
+          .filter((c) => {
+            const cDef = CARD_BY_ID[c.cardId];
+            return cDef && cDef.type === 'spirit' && cDef.level <= 3 && cardHasLore(cDef, 'Human');
+          })
+          .map((c) => ({
+            instanceId: c.instanceId,
+            cardId: c.cardId,
+            ownerId: playerId,
+            sublabel: !player.summonZone ? 'Summon to Summon Zone' : 'Summon to Ritual Zone',
+          }))
+      : [];
+    if (humanOpts.length > 0) {
+      enqueueEffect(state, {
+        kind: 'SUMMON_HUMAN_FREE',
+        playerId,
+        sourceCardId: def.id,
+        sourceCardName: def.name,
+        title: 'Call For help: Summon a Human Spirit!',
+        description: 'Choose a LV.3 or lower Spirit with Human lore from your hand to summon immediately.',
+        options: humanOpts,
+        allowSkip: true,
+      });
+    } else {
+      addLog(state, `Call For help found no LV.3 or lower Human Spirit in ${player.name}'s hand (or no open zone).`, 'effect');
+    }
+  }
+
   if (def.id === 'edge-of-the-abyss') {
     const top = player.deck.shift();
     if (top) {
@@ -2209,6 +2303,38 @@ export function applyGameAction(
             destroyFieldCard(state, actorId, src, 'ritual', prompt.sourceSlotIndex);
           }
         }
+      } else if (prompt.kind === 'SET_FROM_HAND') {
+        const hIdx = chooser.hand.findIndex((c) => c.instanceId === opt.instanceId);
+        const openSlot = chooser.ritualZones.findIndex((s) => s === null);
+        if (hIdx >= 0 && openSlot >= 0) {
+          const picked = chooser.hand.splice(hIdx, 1)[0];
+          picked.faceUp = false;
+          picked.setOnTurn = state.turnNumber;
+          picked.enteredFieldOnTurn = state.turnNumber;
+          chooser.ritualZones[openSlot] = picked;
+          addLog(state, `${chooser.name} sets a card face-down in Ritual Zone ${openSlot + 1} via Double set!`, 'effect');
+        }
+      } else if (prompt.kind === 'SUMMON_HUMAN_FREE') {
+        const hIdx = chooser.hand.findIndex((c) => c.instanceId === opt.instanceId);
+        if (hIdx >= 0) {
+          const picked = chooser.hand.splice(hIdx, 1)[0];
+          const pDef = CARD_BY_ID[picked.cardId];
+          picked.faceUp = true;
+          picked.enteredFieldOnTurn = state.turnNumber;
+          if (pDef?.fortitude !== undefined) picked.currentFortitude = pDef.fortitude;
+          if (!chooser.summonZone) {
+            chooser.summonZone = picked;
+            addLog(state, `${chooser.name} Calls For help and summons ${pDef?.name ?? picked.cardId} to the Summon Zone!`, 'effect');
+            resolveOnEnterEffects(state, chooser.id, picked);
+          } else {
+            const openSlot = chooser.ritualZones.findIndex((s) => s === null);
+            if (openSlot >= 0) {
+              chooser.ritualZones[openSlot] = picked;
+              addLog(state, `${chooser.name} Calls For help and places ${pDef?.name ?? picked.cardId} in Ritual Zone ${openSlot + 1}!`, 'effect');
+              resolveOnEnterEffects(state, chooser.id, picked);
+            }
+          }
+        }
       }
     }
 
@@ -2266,6 +2392,14 @@ export function applyGameAction(
           ...p.abyss.map((c) => c.instanceId),
         ]);
         next.options = next.options.filter((o) => liveIds.has(o.instanceId));
+      } else if (next.kind === 'SET_FROM_HAND') {
+        const hasOpenSlot = p.ritualZones.some((s) => s === null);
+        const liveHandIds = new Set(p.hand.map((c) => c.instanceId));
+        next.options = hasOpenSlot ? next.options.filter((o) => liveHandIds.has(o.instanceId)) : [];
+      } else if (next.kind === 'SUMMON_HUMAN_FREE') {
+        const hasOpen = !p.summonZone || p.ritualZones.some((s) => s === null);
+        const liveHandIds = new Set(p.hand.map((c) => c.instanceId));
+        next.options = hasOpen ? next.options.filter((o) => liveHandIds.has(o.instanceId)) : [];
       } else if (next.kind === 'PLACE_COUNTERS' || next.kind === 'DEAL_DAMAGE_TARGET') {
         next.options = next.options.filter((o) => {
           const own = state.players[o.ownerId];

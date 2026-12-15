@@ -256,13 +256,14 @@ export async function syncCardsFromGoogleSheet(): Promise<SheetSyncResult> {
     const atkNum = Number(rawAtk);
     const fortNum = Number(rawFort);
     const isLandRow = lore.some((l) => l.toLowerCase() === 'land');
+    const isEventRow = lore.some((l) => l.toLowerCase() === 'event');
     const isTrapRow =
       currentSection === 'trap' ||
       existing?.type === 'trap' ||
       lore.some((l) => l.toLowerCase() === 'trap') ||
       /\btrap\b/i.test(col(row, 'card_background')) ||
-      // On Jonah's sheet, Traps are non-Land cards with no Attack and no Element
-      (!isLandRow && rawAtk === '' && parseElement(rawEl) === 'none');
+      // On Jonah's sheet, Traps are non-Land, non-Event cards with no Attack and no Element
+      (!isLandRow && !isEventRow && rawAtk === '' && parseElement(rawEl) === 'none');
     const isSpiritRow = !isTrapRow && rawAtk !== '' && Number.isFinite(atkNum);
     const type: 'spirit' | 'magic' | 'trap' = isTrapRow ? 'trap' : isSpiritRow ? 'spirit' : 'magic';
 
