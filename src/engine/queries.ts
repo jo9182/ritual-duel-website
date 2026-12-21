@@ -687,7 +687,7 @@ export function getLegalAttackTargets(
 
   // Optional Direct Attack rule (when opponent's Summon Zone is clear, or always)
   // Note: Protective Candle/Salt/etc. already return early above; Ritual Zone cards do not block direct attacks.
-  const directMode = state.rules?.directAttack ?? 'off';
+  const directMode = state.rules?.directAttack ?? 'empty-board';
   if (directMode !== 'off') {
     for (const oppId of enemyIds) {
       const opp = state.players[oppId];

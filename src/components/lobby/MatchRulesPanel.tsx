@@ -102,8 +102,8 @@ export const MatchRulesPanel: React.FC<MatchRulesPanelProps> = ({
             disabled={!editable}
             onChange={(e) => onChange?.({ damageBleed: e.target.value as DamageBleedMode })}
           >
-            <option value="all-faceup">All Face-Up Spirits (Standard)</option>
-            <option value="summon-only">Summon Zone Only</option>
+            <option value="summon-only">Summon Zone Only (Standard)</option>
+            <option value="all-faceup">All Face-Up Spirits</option>
             <option value="none">No Bleed Damage</option>
           </select>
         </label>
@@ -120,8 +120,8 @@ export const MatchRulesPanel: React.FC<MatchRulesPanelProps> = ({
             disabled={!editable}
             onChange={(e) => onChange?.({ directAttack: e.target.value as DirectAttackMode })}
           >
-            <option value="off">Off (Field Only, Standard)</option>
-            <option value="empty-board">When Summon Zone is Clear</option>
+            <option value="empty-board">When Summon Zone is Clear (Standard)</option>
+            <option value="off">Off (Field Only)</option>
             <option value="always">Always Allowed</option>
           </select>
         </label>

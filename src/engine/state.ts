@@ -32,8 +32,8 @@ export interface MatchRules {
 }
 
 export const DEFAULT_MATCH_RULES: MatchRules = {
-  damageBleed: 'all-faceup',
-  directAttack: 'off',
+  damageBleed: 'summon-only',
+  directAttack: 'empty-board',
   startingFortitude: 20,
   summoningFatigue: true,
   roundOneCombatLock: true,
@@ -42,13 +42,13 @@ export const DEFAULT_MATCH_RULES: MatchRules = {
 export function normalizeMatchRules(raw?: Partial<MatchRules> | null): MatchRules {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_MATCH_RULES };
   const damageBleed: DamageBleedMode =
-    raw.damageBleed === 'summon-only' || raw.damageBleed === 'none'
+    raw.damageBleed === 'all-faceup' || raw.damageBleed === 'none'
       ? raw.damageBleed
-      : 'all-faceup';
+      : 'summon-only';
   const directAttack: DirectAttackMode =
-    raw.directAttack === 'empty-board' || raw.directAttack === 'always'
+    raw.directAttack === 'off' || raw.directAttack === 'always'
       ? raw.directAttack
-      : 'off';
+      : 'empty-board';
   const rawFort = typeof raw.startingFortitude === 'number' ? Math.round(raw.startingFortitude) : 20;
   const startingFortitude = Number.isFinite(rawFort) ? Math.max(1, Math.min(40, rawFort)) : 20;
   return {
@@ -63,9 +63,9 @@ export function normalizeMatchRules(raw?: Partial<MatchRules> | null): MatchRule
 export function summarizeCustomRules(rules?: MatchRules | null): string[] {
   const r = normalizeMatchRules(rules);
   const tags: string[] = [];
-  if (r.damageBleed === 'summon-only') tags.push('Bleed: Summon Only');
+  if (r.damageBleed === 'all-faceup') tags.push('Bleed: All Face-Up');
   else if (r.damageBleed === 'none') tags.push('Bleed: Off');
-  if (r.directAttack === 'empty-board') tags.push('Direct: Open Summon');
+  if (r.directAttack === 'off') tags.push('Direct: Off');
   else if (r.directAttack === 'always') tags.push('Direct: Always');
   if (r.startingFortitude !== 20) tags.push(`${r.startingFortitude} HP`);
   if (!r.summoningFatigue) tags.push('No Fatigue');

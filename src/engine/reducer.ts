@@ -1531,7 +1531,7 @@ function resolveCombat(state: GameState): void {
       targetCard.currentFortitude -= 2;
       addLog(state, `Poisoned Crab sprays aerosol venom for 2 pre-combat damage!`, 'effect');
       if (targetCard.currentFortitude <= 0) {
-        const bleedMode = state.rules?.damageBleed ?? 'all-faceup';
+        const bleedMode = state.rules?.damageBleed ?? 'summon-only';
         const poisonOverflowAllowed =
           bleedMode === 'all-faceup' || (bleedMode === 'summon-only' && targetRef.zone === 'summon');
         const overflow = poisonOverflowAllowed ? Math.max(0, atkPower) : 0;
@@ -1555,7 +1555,7 @@ function resolveCombat(state: GameState): void {
     const defSpeed = (defSwift ? 1 : 0) - (defSlow ? 1 : 0);
 
     // Respect match Damage Bleed rule (all face-up, summon-only, or none)
-    const bleedMode = state.rules?.damageBleed ?? 'all-faceup';
+    const bleedMode = state.rules?.damageBleed ?? 'summon-only';
     const overflowAllowed =
       bleedMode === 'none'
         ? false

@@ -77,21 +77,31 @@ describe('Hand play options (tap-to-play + hints)', () => {
 });
 
 describe('Attack preview', () => {
-  it('predicts overflow to a face-up ritual Spirit and no overflow for a Land/Magic card', () => {
+  it('predicts overflow for a Summon Zone Spirit and no overflow for Ritual Zone cards by default', () => {
     const state = newState();
     state.players.p1.summonZone = makeCard('s1', 'berry-the-bounty-hunter', true, 6);
+    state.players.p2.summonZone = makeCard('s2', 'nine-eyed-eel', true, 1);
     state.players.p2.ritualZones[0] = makeCard('t1', 'nine-eyed-eel', true, 1);
     const view = sanitizeStateForPlayer(state, 'p1');
 
-    const spirit = getAttackPreview(view, 'p1', {
+    const summonSpirit = getAttackPreview(view, 'p1', {
+      playerId: 'p2',
+      zone: 'summon',
+      instanceId: 's2',
+    });
+    expect(summonSpirit?.kind).toBe('spirit');
+    expect(summonSpirit?.defenderDies).toBe(true);
+    expect(summonSpirit?.overflowToOpponent).toBeGreaterThan(0);
+
+    const ritualSpirit = getAttackPreview(view, 'p1', {
       playerId: 'p2',
       zone: 'ritual',
       slotIndex: 0,
       instanceId: 't1',
     });
-    expect(spirit?.kind).toBe('spirit');
-    expect(spirit?.defenderDies).toBe(true);
-    expect(spirit?.overflowToOpponent).toBeGreaterThan(0);
+    expect(ritualSpirit?.kind).toBe('spirit');
+    expect(ritualSpirit?.defenderDies).toBe(true);
+    expect(ritualSpirit?.overflowToOpponent).toBe(0);
 
     state.players.p2.ritualZones[1] = makeCard('t2', 'supplement-sunas-wax-candle', true, 0);
     const view2 = sanitizeStateForPlayer(state, 'p1');

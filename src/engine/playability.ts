@@ -243,7 +243,7 @@ export function getAttackPreview(
   const attackerFort = Math.max(0, attacker.currentFortitude);
   const poisonKills = poisonPre > 0 && poisonPre >= target.currentFortitude;
 
-  const bleedMode = state.rules?.damageBleed ?? 'all-faceup';
+  const bleedMode = state.rules?.damageBleed ?? 'summon-only';
   const defBleedAllowed =
     bleedMode === 'all-faceup' || (bleedMode === 'summon-only' && ref.zone === 'summon');
   const atkBleedAllowed = bleedMode !== 'none';
